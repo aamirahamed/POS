@@ -7,7 +7,8 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 // Load environment variables from the root pos-app .env
-dotenv.config({ path: path.resolve(__dirname, '../../.env') });
+// quiet: dotenv 17 otherwise prints a banner to stdout, which corrupts the MCP stream
+dotenv.config({ path: path.resolve(__dirname, '../../.env'), quiet: true });
 
 const supabaseUrl = process.env.VITE_SUPABASE_URL;
 const supabaseKey = process.env.VITE_SUPABASE_ANON_KEY;

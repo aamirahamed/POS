@@ -99,7 +99,8 @@ const AuthWrapper = ({ children }: AuthWrapperProps) => {
             const { error } = await supabase.auth.signInWithOAuth({
                 provider: 'google',
                 options: {
-                    redirectTo: window.location.origin,
+                    // Come back to the Claude approval page (with its authorization_id) after signing in there
+                    redirectTo: window.location.pathname.startsWith('/oauth/') ? window.location.href : window.location.origin,
                     scopes: 'https://www.googleapis.com/auth/calendar.readonly',
                     queryParams: {
                         access_type: 'offline',

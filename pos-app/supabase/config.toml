@@ -6,3 +6,10 @@ verify_jwt = false
 
 [functions.bg-build-session]
 verify_jwt = false
+
+[functions.bg-market]
+verify_jwt = false
+
+[functions.pos-mcp]
+# Checks sign-in itself (OAuth), so the gateway must let the unauthenticated discovery request through
+verify_jwt = false
