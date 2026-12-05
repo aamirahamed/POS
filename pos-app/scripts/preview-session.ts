@@ -54,10 +54,10 @@ const timed = async <T>(name: string, p: Promise<T>): Promise<T | null> => {
             const syl = await timed('history plan', planSyllabus(apiKey, 'history', 'The Cold War'));
             return syl ? timed('history', buildHistory(ctx, { name: 'The Cold War', total: syl.length }, syl[0], syl)) : null;
         })();
-        const [[b, th], iv, nu, le, hi] = await Promise.all([briefingThenThink, timed('interview_rep', buildInterviewRep(ctx)), timed('numbers', buildNumbers(ctx)), lesson, history]);
-        modules = [b, iv, th, nu, le, hi, CLOSE];
+        const [[b, th], ba, pm, nu, le, hi] = await Promise.all([briefingThenThink, timed('ba_rep', buildInterviewRep(ctx, 'ba')), timed('interview_rep', buildInterviewRep(ctx, 'pm')), timed('numbers', buildNumbers(ctx)), lesson, history]);
+        modules = [b, ba, pm, th, nu, le, hi, CLOSE];
     } else if (kind === 'saturday') {
-        modules = [await timed('mock_interview', buildMockInterview(ctx)), CLOSE];
+        modules = [await timed('ba_mock', buildMockInterview(ctx, 'ba')), await timed('mock_interview', buildMockInterview(ctx, 'pm')), CLOSE];
     } else {
         modules = [WEEKLY_REVIEW, await timed('teardown', buildTeardown(ctx)), CLOSE];
     }

@@ -10,7 +10,7 @@
 
 export type ModuleKey =
     | 'recall' | 'ai_briefing' | 'interview_rep' | 'think' | 'numbers' | 'lesson' | 'history' | 'close'
-    | 'mock_interview' | 'weekly_review' | 'teardown';
+    | 'mock_interview' | 'weekly_review' | 'teardown' | 'ba_rep' | 'ba_mock';
 
 export type DayKind = 'weekday' | 'saturday' | 'sunday';
 
@@ -30,8 +30,18 @@ export interface BgDay {
     date: string; // YYYY-MM-DD in the program timezone
     kind: DayKind;
     source: 'sample' | 'agent';
+    tracks: Track[] | null; // interview tracks chosen that morning; null until chosen
     modules: BgModule[];
 }
+
+// Interview tracks: Senior BA (primary) and PM. The Session Builder writes both; he keeps one or both.
+export type Track = 'ba' | 'pm';
+export const TRACK_MODULES: Record<Track, ModuleKey[]> = { ba: ['ba_rep', 'ba_mock'], pm: ['interview_rep', 'mock_interview'] };
+export const trackOfModule = (key: ModuleKey): Track | null => (TRACK_MODULES.ba.includes(key) ? 'ba' : TRACK_MODULES.pm.includes(key) ? 'pm' : null);
+
+// A day still waiting for the morning choice: it has interview modules from both tracks
+export const needsTrackChoice = (day: BgDay): boolean =>
+    day.tracks === null && day.modules.some(m => trackOfModule(m.moduleKey) === 'ba') && day.modules.some(m => trackOfModule(m.moduleKey) === 'pm');
 
 export interface BgProgram {
     startDate: string;

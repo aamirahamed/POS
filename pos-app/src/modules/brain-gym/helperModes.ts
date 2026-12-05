@@ -9,6 +9,8 @@ const HELPER_MODE: Record<ModuleKey, Exclude<HelperMode, 'review'>> = {
     numbers: 'coach',
     interview_rep: 'coach',
     mock_interview: 'coach',
+    ba_rep: 'coach',
+    ba_mock: 'coach',
     teardown: 'coach',
     recall: 'coach',
     lesson: 'tutor',
@@ -74,6 +76,13 @@ const QUICK_ASKS: Partial<Record<ModuleKey, QuickAsk[]>> = {
         { label: 'Explain the concept', text: 'Explain the concept behind these problems, without solving them.' },
         { label: 'Similar example', text: 'Walk me through a similar problem with different numbers.' },
         { label: 'Check my approach', text: 'Here are my answers so far. Am I approaching them the right way?', needsDraft: true },
+    ],
+    ba_rep: [
+        { label: 'What are they testing?', text: 'What is the interviewer really trying to learn with this question?' },
+        { label: 'Which technique fits?', text: 'Which elicitation or analysis techniques would suit this, and why? Do not answer the question for me.' },
+        { label: 'Which story fits?', text: 'Help me think about which of my experiences would fit this best.' },
+        { label: 'Structure it', text: 'How should I structure an answer to this kind of question?' },
+        { label: 'Check my draft', text: 'Look at my draft. What is strong, and what is missing?', needsDraft: true },
     ],
     interview_rep: [
         { label: 'What are they testing?', text: 'What is the interviewer really trying to learn with this question?' },

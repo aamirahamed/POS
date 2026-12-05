@@ -1,14 +1,17 @@
 import { FC, useEffect, useMemo, useState } from 'react';
 import { format } from 'date-fns';
-import { Brain, Flame, Snowflake, CheckCircle2, Circle, AlertCircle, CalendarDays, ListChecks, Loader2, PartyPopper, Briefcase, Target, Clock, Sparkles, RefreshCw } from 'lucide-react';
+import { Brain, Flame, Snowflake, CheckCircle2, Circle, AlertCircle, CalendarDays, ListChecks, Loader2, PartyPopper, Briefcase, Target, Clock, Sparkles, RefreshCw, BookOpen, BarChart3 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useBrainGymStore, todayFor, DEFAULT_TIMEZONE } from '@/store/useBrainGymStore';
 import { GRADED_MODULES } from '@/services/brainGymService';
-import { computeQuest, isDoneOnTime, programEndDate, addDays } from './quest';
+import { computeQuest, isDoneOnTime, programEndDate, addDays, needsTrackChoice } from './quest';
 import { MODULE_META, hsl } from './moduleMeta';
 import { doneBySkill, numbersAccuracy, seriesProgress, tallyByModule, weekDates } from './insights';
 import { ModulePanel } from './components/ModulePanel';
 import { QuestMap } from './components/QuestMap';
+import { StoryBank } from './components/StoryBank';
+import { MarketView } from './components/MarketView';
+import { TrackPicker } from './components/TrackPicker';
 import { ModuleCompletion, Panel, ProgressRing, SeriesList, SkillMix, WeekStrip } from './components/ProgressViews';
 
 // The goal the 60 days build toward (docs/specs/BRAIN_GYM.md, "Purpose")
@@ -21,7 +24,7 @@ const daysBetween = (from: string, to: string) => Math.round((toLocal(to).getTim
 const StartProgram: FC<{ onStart: (date: string) => Promise<void> }> = ({ onStart }) => {
     const [date, setDate] = useState(todayFor(null));
     const [busy, setBusy] = useState(false);
-    const preview = ['ai_briefing', 'interview_rep', 'think', 'numbers', 'lesson', 'history', 'close'] as const;
+    const preview = ['ai_briefing', 'ba_rep', 'interview_rep', 'think', 'numbers', 'lesson', 'history', 'close'] as const;
     return (
         <div className="max-w-3xl mx-auto mt-14 bg-surface border border-border rounded-3xl overflow-hidden">
             <div className="p-8 bg-gradient-to-br from-accent/15 via-transparent to-emerald-400/5 border-b border-border flex gap-5 items-start">
@@ -102,8 +105,8 @@ const BuildingPanel: FC = () => {
 };
 
 const BrainGymPage: FC = () => {
-    const { program, days, attempts, loaded, loading, error, building, buildNotice, load, startProgram, restartProgram, rebuildToday, submitAnswer, completeModule } = useBrainGymStore();
-    const [view, setView] = useState<'session' | 'progress'>('session');
+    const { program, days, attempts, loaded, loading, error, building, buildNotice, load, startProgram, restartProgram, rebuildToday, submitAnswer, completeModule, chooseTracks } = useBrainGymStore();
+    const [view, setView] = useState<'session' | 'progress' | 'stories' | 'market'>('session');
     const [selectedDate, setSelectedDate] = useState<string | null>(null);
     const [selectedModuleId, setSelectedModuleId] = useState<string | null>(null);
     const [confirmRestart, setConfirmRestart] = useState(false);
@@ -292,12 +295,22 @@ const BrainGymPage: FC = () => {
                             <button onClick={() => setView('progress')} className={`flex items-center gap-2 px-4 py-1.5 rounded-lg text-sm font-medium ${view === 'progress' ? 'bg-surface-hover text-text-primary' : 'text-text-secondary hover:text-text-primary'}`}>
                                 <CalendarDays size={15} /> Progress
                             </button>
+                            <button onClick={() => setView('stories')} className={`flex items-center gap-2 px-4 py-1.5 rounded-lg text-sm font-medium ${view === 'stories' ? 'bg-surface-hover text-text-primary' : 'text-text-secondary hover:text-text-primary'}`}>
+                                <BookOpen size={15} /> Stories
+                            </button>
+                            <button onClick={() => setView('market')} className={`flex items-center gap-2 px-4 py-1.5 rounded-lg text-sm font-medium ${view === 'market' ? 'bg-surface-hover text-text-primary' : 'text-text-secondary hover:text-text-primary'}`}>
+                                <BarChart3 size={15} /> Market
+                            </button>
                         </div>
                     </div>
                     <WeekStrip dates={week} cells={quest.cells} days={days} today={today} onSelect={d => openModule(d, null)} />
                 </div>
 
-                {view === 'progress' ? (
+                {view === 'market' ? (
+                    <MarketView />
+                ) : view === 'stories' ? (
+                    <StoryBank />
+                ) : view === 'progress' ? (
                     <div className="grid grid-cols-[1fr_380px] gap-6 items-start">
                         <div className="flex flex-col gap-6 min-w-0">
                             <Panel title="The 60-day quest">
@@ -337,6 +350,8 @@ const BrainGymPage: FC = () => {
                     </div>
                 ) : building && activeDate === today ? (
                     <BuildingPanel />
+                ) : activeDay && needsTrackChoice(activeDay) ? (
+                    <TrackPicker day={activeDay} onChoose={tracks => { setSelectedModuleId(null); return chooseTracks(activeDay.id, tracks); }} />
                 ) : !activeDay ? (
                     <div className="bg-surface border border-border rounded-3xl p-12 text-center text-sm text-text-secondary">
                         {beforeStart ? `Your first session opens on ${nice(program.startDate)}.` : afterEnd ? 'All 60 days are behind you. The Progress tab has the full record.' : 'No session for this day.'}

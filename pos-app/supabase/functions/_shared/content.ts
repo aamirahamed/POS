@@ -51,6 +51,7 @@ export interface NumbersProblem {
 }
 
 export interface ModuleContent {
+  track?: 'ba' | 'pm'; // interview modules: which track they belong to
   sample?: boolean;
   sampleNote?: string;
   intro?: string;
@@ -67,7 +68,7 @@ export interface ModuleContent {
 
 export type ModuleKey =
   | 'recall' | 'ai_briefing' | 'interview_rep' | 'think' | 'numbers' | 'lesson' | 'history' | 'close'
-  | 'mock_interview' | 'weekly_review' | 'teardown';
+  | 'mock_interview' | 'weekly_review' | 'teardown' | 'ba_rep' | 'ba_mock';
 
 export interface ModuleOut {
   moduleKey: ModuleKey;

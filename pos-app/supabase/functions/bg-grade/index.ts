@@ -2,7 +2,7 @@
 // Grades a submitted Brain Gym answer and stores the feedback on the attempt. Logic in grader.ts.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { GRADED_MODULES, gradeAnswer } from './grader.ts';
+import { GRADED_MODULES, gradeAnswer, StoryRef } from './grader.ts';
 
 const GEMINI_API_KEY = Deno.env.get('GEMINI_API_KEY');
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
@@ -48,7 +48,15 @@ Deno.serve(async (req) => {
     const prev = earlier?.[0];
     const previous = prev && typeof prev.response?.text === 'string' ? { answer: prev.response.text, score: Math.round(Number(prev.score) * 10) } : undefined;
 
-    const feedback = await gradeAnswer(GEMINI_API_KEY, module.module_key, module.content ?? {}, answer, previous);
+    // Behavioural questions are judged against his story bank too: which story would have fit best
+    let stories: StoryRef[] = [];
+    const tags = (module.content?.tags ?? []) as string[];
+    if ((module.module_key === 'interview_rep' || module.module_key === 'ba_rep') && ['behavioural', 'stakeholder conflict'].includes(tags[0])) {
+      const { data } = await supabase.from('bg_stories').select('title, competencies, situation, result').order('position');
+      stories = (data ?? []).map(s => ({ title: s.title, competencies: s.competencies, summary: `${s.situation} ${s.result}`.slice(0, 300) }));
+    }
+
+    const feedback = await gradeAnswer(GEMINI_API_KEY, module.module_key, module.content ?? {}, answer, previous, stories);
     // bg_attempts.score is 0-1 for every module (Numbers stores the fraction correct); the 1-10 lives in feedback
     const { error } = await supabase.from('bg_attempts').update({ score: feedback.score / 10, feedback }).eq('id', attemptId);
     if (error) throw error;

@@ -11,14 +11,14 @@ export interface GeminiContent { role: 'user' | 'model'; parts: GeminiPart[] }
 const TIMEOUT_MS = 120_000;
 // Caps a runaway structured reply (a looping model otherwise generates until the connection dies)
 const MAX_OUTPUT_TOKENS = 12_000;
-const withTimeout = (init: RequestInit): RequestInit => ({ ...init, signal: AbortSignal.timeout(TIMEOUT_MS) });
+const withTimeout = (init: RequestInit, ms = TIMEOUT_MS): RequestInit => ({ ...init, signal: AbortSignal.timeout(ms) });
 
 // Retry rate limits and temporary overloads (preview models allow few requests per minute)
 const RETRY_STATUSES = new Set([429, 500, 503]);
 const RETRY_DELAYS_MS = [4_000, 12_000, 25_000];
-const fetchWithRetry = async (url: string, init: RequestInit): Promise<Response> => {
+const fetchWithRetry = async (url: string, init: RequestInit, timeoutMs = TIMEOUT_MS): Promise<Response> => {
   for (let attempt = 0; ; attempt++) {
-    const res = await fetch(url, withTimeout(init));
+    const res = await fetch(url, withTimeout(init, timeoutMs));
     if (res.ok || !RETRY_STATUSES.has(res.status) || attempt >= RETRY_DELAYS_MS.length) return res;
     await new Promise(r => setTimeout(r, RETRY_DELAYS_MS[attempt]));
   }
@@ -39,6 +39,7 @@ export const callGemini = async <T = Record<string, unknown>>(
   schema: Record<string, unknown>,
   temperature: number,
   model = FAST_MODEL,
+  timeoutMs = TIMEOUT_MS,
 ): Promise<T> => {
   const res = await fetchWithRetry(ENDPOINT(model), {
     method: 'POST',
@@ -48,7 +49,7 @@ export const callGemini = async <T = Record<string, unknown>>(
       contents,
       generationConfig: { temperature, maxOutputTokens: MAX_OUTPUT_TOKENS, responseMimeType: 'application/json', responseSchema: schema },
     }),
-  });
+  }, timeoutMs);
   if (!res.ok) throw new Error(`Gemini ${model} error ${res.status}: ${(await res.text()).slice(0, 300)}`);
   const text = extractText(await res.json());
   if (!text) throw new Error(`Gemini ${model} returned an empty response`);

@@ -1,5 +1,5 @@
 import { FC, useState } from 'react';
-import { CheckCircle2, ChevronDown, ChevronRight, CircleDashed, Loader2, MinusCircle, Sparkles, XCircle } from 'lucide-react';
+import { BookOpen, CheckCircle2, ChevronDown, ChevronRight, CircleDashed, Loader2, MinusCircle, Sparkles, XCircle } from 'lucide-react';
 import { Markdown } from './Blocks';
 
 export interface Feedback {
@@ -9,6 +9,7 @@ export interface Feedback {
     gaps: string[];
     better_version: string;
     rubric?: { item: string; met: 'yes' | 'partly' | 'no' }[];
+    best_story?: { title: string; why: string };
 }
 
 const scoreTone = (s: number) => (s >= 8 ? 'text-emerald-300 border-emerald-400/40 bg-emerald-400/10' : s >= 5 ? 'text-amber-200 border-amber-300/40 bg-amber-300/10' : 'text-rose-200 border-rose-400/40 bg-rose-400/10');
@@ -74,6 +75,15 @@ export const FeedbackView: FC<{ feedback: Feedback | null; grading: boolean; pre
                     ))}
                 </div>
             </div>
+
+            {feedback.best_story && (
+                <div className="flex gap-2.5 rounded-xl border border-sky-400/25 bg-sky-400/5 px-4 py-3">
+                    <BookOpen size={15} className="text-sky-300 shrink-0 mt-0.5" />
+                    <div className="text-xs text-text-secondary leading-relaxed">
+                        <span className="font-semibold text-text-primary">Best story from your bank: {feedback.best_story.title}.</span> {feedback.best_story.why}
+                    </div>
+                </div>
+            )}
 
             <div className="border-t border-border pt-3">
                 <button onClick={() => setShowBetter(b => !b)} className="flex items-center gap-1.5 text-xs font-semibold text-accent hover:text-accent-hover">

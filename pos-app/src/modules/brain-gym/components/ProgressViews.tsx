@@ -121,7 +121,7 @@ export const ModuleCompletion: FC<{ tallies: ModuleTally[] }> = ({ tallies }) =>
 
 export const SkillMix: FC<{ skills: { skill: string; done: number }[] }> = ({ skills }) => {
     const max = Math.max(1, ...skills.map(s => s.done));
-    const hues: Record<string, number> = { Product: 265, AI: 200, Reasoning: 40, Numbers: 150, Knowledge: 235, Reflection: 320 };
+    const hues: Record<string, number> = { Analysis: 175, Product: 265, AI: 200, Reasoning: 40, Numbers: 150, Knowledge: 235, Reflection: 320 };
     return (
         <div className="flex items-end gap-4 h-36">
             {skills.length === 0 && <div className="text-sm text-text-secondary self-center">No modules finished yet.</div>}

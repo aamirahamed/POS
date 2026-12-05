@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { supabase } from '@/lib/supabase';
-import { BgDay, BgProgram, dateInZone, dayKindOf, programEndDate } from '@/modules/brain-gym/quest';
+import { BgDay, BgProgram, dateInZone, dayKindOf, programEndDate, Track, TRACK_MODULES } from '@/modules/brain-gym/quest';
 import { templatesFor } from '@/modules/brain-gym/sampleContent';
 import {
     BgAttempt,
@@ -14,6 +14,7 @@ import {
     markModuleComplete,
     requestSessionBuild,
     gradeAttempt,
+    chooseTracks as saveTracks,
     GRADED_MODULES,
 } from '@/services/brainGymService';
 
@@ -38,6 +39,7 @@ interface BrainGymState {
     submitAnswer: (moduleId: string, response: Record<string, unknown>, score: number | null) => Promise<void>;
     gradeLatest: (attemptId: string) => Promise<void>;
     completeModule: (moduleId: string) => Promise<void>;
+    chooseTracks: (dayId: string, tracks: Track[]) => Promise<void>;
 }
 
 const requireUserId = async (): Promise<string> => {
@@ -155,6 +157,16 @@ export const useBrainGymStore = create<BrainGymState>((set, get) => ({
         } finally {
             set(state => ({ grading: { ...state.grading, [attemptId]: false } }));
         }
+    },
+
+    chooseTracks: async (dayId, tracks) => {
+        await saveTracks(dayId, tracks);
+        const drop = (['ba', 'pm'] as Track[]).filter(t => !tracks.includes(t)).flatMap(t => TRACK_MODULES[t]);
+        set(state => ({
+            days: state.days.map(d => (d.id === dayId
+                ? { ...d, tracks, modules: d.modules.filter(m => m.completedAt !== null || !drop.includes(m.moduleKey)) }
+                : d)),
+        }));
     },
 
     completeModule: async (moduleId) => {

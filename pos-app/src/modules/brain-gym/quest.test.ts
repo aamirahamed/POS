@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { computeQuest, dateInZone, addDays, dayKindOf, BgDay, BgProgram } from './quest';
+import { computeQuest, dateInZone, addDays, dayKindOf, needsTrackChoice, BgDay, BgProgram, ModuleKey, Track } from './quest';
 
 const TZ = 'Australia/Melbourne';
 // Monday 5 Oct 2026. Melbourne is on daylight time (UTC+11) from 4 Oct.
@@ -11,6 +11,7 @@ const at9am = (date: string, lateBy = 0) => `${addDays(date, lateBy - 1)}T22:00:
 const day = (date: string, completions: (string | null)[]): BgDay => ({
     id: `day-${date}`,
     date,
+    tracks: null,
     kind: dayKindOf(date),
     source: 'sample',
     modules: completions.map((completedAt, i) => ({
@@ -94,5 +95,23 @@ describe('computeQuest', () => {
         const q = computeQuest(program, [], '2026-10-01');
         expect(q.todayNumber).toBeNull();
         expect(q.cells.every(c => c.status === 'upcoming')).toBe(true);
+    });
+});
+
+describe('needsTrackChoice', () => {
+    const withModules = (keys: ModuleKey[], tracks: Track[] | null = null): BgDay => {
+        const d = day('2026-10-20', keys.map(() => null));
+        return { ...d, tracks, modules: d.modules.map((m, i) => ({ ...m, moduleKey: keys[i] })) };
+    };
+
+    it('asks when both interview tracks are present and none is chosen', () => {
+        expect(needsTrackChoice(withModules(['ai_briefing', 'ba_rep', 'interview_rep', 'close']))).toBe(true);
+        expect(needsTrackChoice(withModules(['ba_mock', 'mock_interview', 'close']))).toBe(true);
+    });
+
+    it('does not ask once chosen, or when only one track exists', () => {
+        expect(needsTrackChoice(withModules(['ba_rep', 'interview_rep'], ['ba', 'pm']))).toBe(false);
+        expect(needsTrackChoice(withModules(['ai_briefing', 'interview_rep', 'close']))).toBe(false);
+        expect(needsTrackChoice(withModules(['weekly_review', 'teardown', 'close']))).toBe(false);
     });
 });

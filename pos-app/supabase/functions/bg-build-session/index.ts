@@ -10,6 +10,7 @@
 
 import { createClient, SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { ModuleKey, ModuleOut } from '../_shared/content.ts';
+import { Track } from '../_shared/level.ts';
 import { buildBriefing } from './news.ts';
 import {
   BuildContext, CLOSE, SyllabusPart, WEEKLY_REVIEW,
@@ -112,7 +113,13 @@ const buildDay = async (db: SupabaseClient, userId: string, date: string, force:
   const { data: usedNews } = await db.from('bg_news_items').select('url').eq('user_id', userId);
   const usedUrls = new Set((usedNews ?? []).map(n => n.url as string));
 
-  const ctx: BuildContext = { apiKey: GEMINI_API_KEY!, date, profile, recentTitles };
+  // The market analysis's top buildable gaps steer what the Interview Rep tests
+  const { data: reqs } = await db.from('bg_requirements').select('track, name, stats, readiness').eq('user_id', userId).eq('kind', 'buildable').in('readiness', ['gap', 'partial']);
+  const focusFor = (track: Track) => (reqs ?? []).filter(r => r.track === track)
+    .sort((a, b) => (b.stats?.core ?? 0) - (a.stats?.core ?? 0)).slice(0, 6).map(r => r.name as string);
+  const marketFocus = { ba: focusFor('ba'), pm: focusFor('pm') };
+
+  const ctx: BuildContext = { apiKey: GEMINI_API_KEY!, date, profile, recentTitles, marketFocus };
 
   // A rebuild keeps the series parts the day already had
   const previousPart = (kind: 'lesson' | 'history') => {
@@ -149,12 +156,15 @@ const buildDay = async (db: SupabaseClient, userId: string, date: string, force:
       if (advance) seriesToAdvance.push(series);
       return m;
     })());
-    const [[briefing, think], interview, numbers, l, h] = await Promise.all([
-      briefingAndThink, settle('interview_rep', buildInterviewRep(ctx)), settle('numbers', buildNumbers(ctx)), lesson, history,
+    // Both interview tracks are written; in the morning he keeps BA, PM or both
+    const [[briefing, think], baRep, pmRep, numbers, l, h] = await Promise.all([
+      briefingAndThink, settle('ba_rep', buildInterviewRep(ctx, 'ba')), settle('interview_rep', buildInterviewRep(ctx, 'pm')),
+      settle('numbers', buildNumbers(ctx)), lesson, history,
     ]);
-    modules = [briefing, interview, think, numbers, l, h, CLOSE];
+    modules = [briefing, baRep, pmRep, think, numbers, l, h, CLOSE];
   } else if (kind === 'saturday') {
-    modules = [await settle('mock_interview', buildMockInterview(ctx)), CLOSE];
+    const [baMock, pmMock] = await Promise.all([settle('ba_mock', buildMockInterview(ctx, 'ba')), settle('mock_interview', buildMockInterview(ctx, 'pm'))]);
+    modules = [baMock, pmMock, CLOSE];
   } else {
     modules = [WEEKLY_REVIEW, await settle('teardown', buildTeardown(ctx)), CLOSE];
   }

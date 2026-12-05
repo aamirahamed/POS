@@ -4,13 +4,14 @@
 import { callGemini, CAREFUL_MODEL, FAST_MODEL } from '../_shared/gemini.ts';
 import { checksOut, evaluate } from '../_shared/arith.ts';
 import { Block, ModuleOut, NumbersProblem, TreeNode } from '../_shared/content.ts';
-import { TARGET_LEVEL } from '../_shared/level.ts';
+import { TARGET_LEVELS, Track } from '../_shared/level.ts';
 
 export interface BuildContext {
   apiKey: string;
   date: string; // YYYY-MM-DD
   profile: string; // a trimmed slice of Aamir's strategy memo, for personalisation
   recentTitles: Record<string, string[]>; // module key -> recent titles, to avoid repeats
+  marketFocus?: Partial<Record<Track, string[]>>; // per track, buildable requirements the market asks for most where he is weakest (bg-market)
 }
 
 const ACCURACY = `Accuracy matters more than fluency. Never invent quotes, statistics, dates or sources. If historians or experts disagree on something, say so. Before using an example, check it genuinely illustrates the point.`;
@@ -318,20 +319,55 @@ Add a visual where it helps: bars to compare two or three quantities, or a tree 
   };
 };
 
-// ── Interview Rep ─────────────────────────────────────────────────────────────
+// ── Interview Rep (one per track: Senior BA and PM) ─────────────────────────
 
-const QUESTION_TYPES = ['behavioural', 'product sense', 'metrics', 'strategy', 'estimation', 'AI product', 'behavioural', 'execution'];
-// Rotates separately from the type (7 vs 8, so the pairs keep changing); without it every question lands in his past industry
-const QUESTION_DOMAINS = ['a consumer app', 'a two-sided marketplace', 'fintech or payments', 'B2B SaaS', 'e-commerce or retail', 'travel, mobility or delivery', 'health, education or media'];
+interface RepTrack {
+  moduleKey: 'ba_rep' | 'interview_rep';
+  title: string;
+  interviewer: string;
+  types: string[];
+  domains: string[]; // rotates separately from the type (7 vs 8, so the pairs keep changing)
+  noDomain: string[]; // types about his own experience
+  timer: (type: string) => number;
+  prompt: (type: string) => string;
+}
 
-export const buildInterviewRep = async (ctx: BuildContext): Promise<ModuleOut> => {
+const REP: Record<Track, RepTrack> = {
+  ba: {
+    moduleKey: 'ba_rep',
+    title: 'BA Interview Rep',
+    interviewer: 'an experienced business analysis hiring manager at an Australian organisation, preparing a candidate for a Business Analyst or Senior BA interview. Write one realistic interview question of the given type, the kind actually asked for BA and Senior BA roles in Australia in 2026',
+    types: ['behavioural', 'requirements elicitation', 'process analysis', 'user stories and acceptance criteria', 'stakeholder conflict', 'data and SQL', 'business case', 'agile delivery'],
+    domains: ['a bank', 'an insurer', 'a government service', 'a superannuation fund', 'a telco', 'a hospital or health service', 'a retailer'],
+    noDomain: ['behavioural'],
+    timer: t => (t === 'user stories and acceptance criteria' ? 600 : t === 'behavioural' || t === 'stakeholder conflict' ? 150 : 300),
+    prompt: t => t === 'user stories and acceptance criteria'
+      ? 'Write the user stories and their acceptance criteria (Given / When / Then). Use the timer: aim for about 10 minutes.'
+      : `Write your answer as you would say it. Use the timer: aim to finish ${t === 'behavioural' || t === 'stakeholder conflict' ? 'under 2½ minutes' : 'within 5 minutes'} when spoken.`,
+  },
+  pm: {
+    moduleKey: 'interview_rep',
+    title: 'PM Interview Rep',
+    interviewer: 'an experienced PM interviewer at a tech company, preparing a candidate. Write one realistic interview question of the given type, the kind actually asked in PM and AI PM interviews in 2026',
+    types: ['behavioural', 'product sense', 'metrics', 'strategy', 'estimation', 'AI product', 'behavioural', 'execution'],
+    domains: ['a consumer app', 'a two-sided marketplace', 'fintech or payments', 'B2B SaaS', 'e-commerce or retail', 'travel, mobility or delivery', 'health, education or media'],
+    noDomain: ['behavioural'],
+    timer: t => (t === 'estimation' || t === 'product sense' ? 300 : 150),
+    prompt: t => `Write your answer as you would say it. Use the timer: aim to finish ${t === 'estimation' || t === 'product sense' ? 'within 5 minutes' : 'under 2½ minutes'} when spoken.`,
+  },
+};
+
+export const buildInterviewRep = async (ctx: BuildContext, track: Track): Promise<ModuleOut> => {
+  const rt = REP[track];
   const dayIndex = Math.floor(new Date(`${ctx.date}T00:00:00Z`).getTime() / 86_400_000);
-  const qType = QUESTION_TYPES[dayIndex % QUESTION_TYPES.length];
-  const domain = QUESTION_DOMAINS[dayIndex % QUESTION_DOMAINS.length];
+  const qType = rt.types[dayIndex % rt.types.length];
+  const domain = rt.domains[dayIndex % rt.domains.length];
+  const focusList = ctx.marketFocus?.[track] ?? [];
+  const focus = focusList.length ? focusList[dayIndex % focusList.length] : null;
   const r = await callGemini<{ question: string; competencies: string[]; what_they_test: string; rubric: string[]; structure_hint: string }>(
     ctx.apiKey,
-    `You are an experienced PM interviewer at a tech company, preparing a candidate. Write one realistic interview question of the given type, the kind actually asked in PM and AI PM interviews in 2026 at the target level. Then explain what the interviewer is really testing and give a 6-point rubric of what a strong answer at this level contains. Do not write an answer.\n\n${TARGET_LEVEL}`,
-    [text(`QUESTION TYPE: ${qType}\n${qType === 'behavioural' ? '' : `SET IT IN: ${domain} (a product he hasn't worked on, so he can't lean on his own industry)\n`}CANDIDATE BACKGROUND (data):\n${ctx.profile}\n\nAvoid these recent questions: ${(ctx.recentTitles.interview_rep ?? []).join(' | ') || 'none'}.`)],
+    `You are ${rt.interviewer} at the target level. Then explain what the interviewer is really testing and give a 6-point rubric of what a strong answer at this level contains. Do not write an answer.${track === 'ba' ? ' Keep the question to what an interviewer would actually say: at most about 80 words, with only the scenario detail he needs (who the stakeholders are, what the current process or system does). Vary the shape of the scenario: not every question is speed versus compliance versus a legacy system.' : ''}\n\n${TARGET_LEVELS[track]}`,
+    [text(`QUESTION TYPE: ${qType}\n${rt.noDomain.includes(qType) ? '' : `SET IT IN: ${domain}${track === 'pm' ? " (a product he hasn't worked on, so he can't lean on his own industry)" : ''}\n`}${focus ? `SKILL TO TEST, where it fits the question type: ${focus} (employers ask for it often and it is one of his weaker areas)\n` : ''}CANDIDATE BACKGROUND (data):\n${ctx.profile}\n\nAvoid these recent questions: ${(ctx.recentTitles[rt.moduleKey] ?? []).join(' | ') || 'none'}.`)],
     {
       type: 'OBJECT',
       properties: {
@@ -347,20 +383,21 @@ export const buildInterviewRep = async (ctx: BuildContext): Promise<ModuleOut> =
     FAST_MODEL,
   );
   return {
-    moduleKey: 'interview_rep',
-    title: 'Interview Rep',
-    minutes: 10,
+    moduleKey: rt.moduleKey,
+    title: rt.title,
+    minutes: rt.timer(qType) >= 600 ? 12 : 10,
     content: {
+      track,
       intro: `${qType[0].toUpperCase()}${qType.slice(1)} · ${r.competencies[0] ?? ''}`.replace(/ · $/, ''),
       tags: [qType, ...r.competencies].slice(0, 3),
-      timerSeconds: qType === 'estimation' || qType === 'product sense' ? 300 : 150,
+      timerSeconds: rt.timer(qType),
       blocks: [
         { type: 'callout', tone: 'insight', title: 'The question', text: `**"${r.question}"**` },
         { type: 'markdown', text: `**What they're really testing:** ${r.what_they_test}` },
         { type: 'rubric', title: 'What a strong answer has', items: r.rubric.slice(0, 6) },
         { type: 'callout', tone: 'tip', title: 'Structure', text: r.structure_hint },
       ],
-      prompt: `Write your answer as you would say it. Use the timer: aim to finish ${qType === 'estimation' || qType === 'product sense' ? 'within 5 minutes' : 'under 2½ minutes'} when spoken.`,
+      prompt: rt.prompt(qType),
       responseType: 'text',
     },
   };
@@ -458,10 +495,28 @@ export const buildThink = async (ctx: BuildContext, headlines: string[]): Promis
 
 // ── Weekend ───────────────────────────────────────────────────────────────────
 
-export const buildMockInterview = async (ctx: BuildContext): Promise<ModuleOut> => {
+const MOCK: Record<Track, { moduleKey: 'ba_mock' | 'mock_interview'; title: string; brief: string; tags: string[]; longAnswer: number }> = {
+  ba: {
+    moduleKey: 'ba_mock',
+    title: 'BA Mock Interview',
+    brief: 'an experienced business analysis hiring manager running a 30-minute first-round interview for a Business Analyst or Senior BA role at an Australian organisation in 2026. Write 5 questions in order: a short background question that invites him to explain his path into business analysis, a behavioural stakeholder question, a requirements elicitation scenario, a requirements exercise (e.g. outline the user stories and acceptance criteria for a described change), and a delivery question (UAT, data or working in an agile team). Keep each question to what an interviewer would say, at most about 70 words, with only the scenario detail needed',
+    tags: ['Elicitation', 'Stakeholders', 'Requirements'],
+    longAnswer: 3,
+  },
+  pm: {
+    moduleKey: 'mock_interview',
+    title: 'PM Mock Interview',
+    brief: 'an experienced PM interviewer running a 30-minute first-round interview for a PM or AI PM role in 2026. Write 5 questions in order: a short background question, a product sense design question, a metrics question that follows from it, a behavioural question, and an AI product judgement question',
+    tags: ['Product sense', 'Metrics', 'Behavioural'],
+    longAnswer: 1,
+  },
+};
+
+export const buildMockInterview = async (ctx: BuildContext, track: Track): Promise<ModuleOut> => {
+  const m = MOCK[track];
   const r = await callGemini<{ intro: string; questions: { type: string; title: string; text: string }[] }>(
     ctx.apiKey,
-    `You are an experienced PM interviewer running a 30-minute first-round interview for a PM or AI PM role in 2026. Write 5 questions in order: a short background question, a product sense design question, a metrics question that follows from it, a behavioural question, and an AI product judgement question. Make them realistic and specific.\n\n${TARGET_LEVEL}`,
+    `You are ${m.brief}. Make them realistic and specific.\n\n${TARGET_LEVELS[track]}`,
     [text(`CANDIDATE BACKGROUND (data):\n${ctx.profile}`)],
     {
       type: 'OBJECT',
@@ -476,12 +531,13 @@ export const buildMockInterview = async (ctx: BuildContext): Promise<ModuleOut> 
   );
   const qs = r.questions.slice(0, 5);
   return {
-    moduleKey: 'mock_interview',
-    title: 'Mock Interview',
+    moduleKey: m.moduleKey,
+    title: m.title,
     minutes: 30,
     content: {
+      track,
       intro: r.intro,
-      tags: ['Product sense', 'Metrics', 'Behavioural'],
+      tags: m.tags,
       timerSeconds: 1800,
       blocks: [
         { type: 'callout', tone: 'tip', text: 'Treat it as real: answer each question as you would out loud, without notes.' },
@@ -489,7 +545,7 @@ export const buildMockInterview = async (ctx: BuildContext): Promise<ModuleOut> 
       ],
       prompt: 'Your answers',
       responseType: 'fields',
-      fields: qs.map((q, i) => ({ id: `q${i + 1}`, label: `${i + 1} · ${q.title}`, rows: i === 1 ? 5 : 3 })),
+      fields: qs.map((q, i) => ({ id: `q${i + 1}`, label: `${i + 1} · ${q.title}`, rows: i === m.longAnswer ? 5 : 3 })),
     },
   };
 };
