@@ -33,7 +33,8 @@ or milestone that already has that name.
 
 - `due_on` (YYYY-MM-DD) only when Aamir gives a date or deadline. Work out relative dates ("Friday",
   "next week") from today's date in Melbourne.
-- `today: true` when he says it's for today, or asks to put it on today's list.
+- Every new task lands on today's list automatically, so Aamir sees it on his dashboard; he moves it
+  off Today himself. Don't take a new task off Today unless he asks.
 - `priority` (low, medium, high) only when he says so or it's plainly urgent.
 - `type`: task by default; decision when it's a choice he has to make; idea for something to consider
   later; bug for a defect in something he's building.

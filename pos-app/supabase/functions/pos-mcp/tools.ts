@@ -154,7 +154,7 @@ export const needsYou = async (db: Db) => {
 
 export interface AddArgs {
   text: string; milestone_id?: string; project_id?: string; domain_id?: string; new_project?: string; new_milestone?: string;
-  due_on?: string; today?: boolean; priority?: string; notes?: string; type?: string;
+  due_on?: string; priority?: string; notes?: string; type?: string;
 }
 
 export const addTask = async (db: Db, a: AddArgs) => {
@@ -167,7 +167,6 @@ export const addTask = async (db: Db, a: AddArgs) => {
     p_new_project: a.new_project ?? null,
     p_new_milestone: a.new_milestone ?? null,
     p_due_on: a.due_on ?? null,
-    p_today: !!a.today,
     p_priority: a.priority ?? null,
     p_notes: a.notes ?? null,
     p_type: a.type ?? 'task',
@@ -175,7 +174,7 @@ export const addTask = async (db: Db, a: AddArgs) => {
   });
   if (error) fail(error.message);
   const made = data.created_project ? ' (new project and milestone)' : data.created_milestone ? ' (new milestone)' : '';
-  const when = [a.today ? 'on Today' : '', a.due_on ? `due ${weekday(a.due_on)}` : ''].filter(Boolean).join(', ');
+  const when = ['on Today', a.due_on ? `due ${weekday(a.due_on)}` : ''].filter(Boolean).join(', ');
   return `Added "${a.text}" to ${data.path}${made}${when ? `, ${when}` : ''}. [id ${data.task_id}]`;
 };
 

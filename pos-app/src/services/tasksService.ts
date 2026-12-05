@@ -19,7 +19,6 @@ export interface AddTaskArgs {
     new_project?: string;
     new_milestone?: string;
     due_on?: string;
-    today?: boolean;
     priority?: string;
     notes?: string;
     type?: string;
@@ -50,7 +49,6 @@ export const addTask = async (a: AddTaskArgs, createdBy: 'sam' | 'me'): Promise<
         p_new_project: a.new_project || null,
         p_new_milestone: a.new_milestone || null,
         p_due_on: a.due_on || null,
-        p_today: !!a.today,
         p_priority: a.priority || null,
         p_notes: a.notes || null,
         p_type: a.type || 'task',

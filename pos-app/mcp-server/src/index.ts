@@ -157,7 +157,6 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
             new_project: { type: "string", description: "Name of the project to create (or reuse) under domain_id." },
             new_milestone: { type: "string", description: "Name of the milestone to create (or reuse) under the project." },
             due_on: { type: "string", description: "Due date YYYY-MM-DD, only when Aamir gives one." },
-            today: { type: "boolean", description: "Put it on today's list." },
             priority: { type: "string", enum: ["low", "medium", "high"] },
             notes: { type: "string", description: "Extra detail that doesn't belong in the task text." },
             type: { type: "string", enum: ["task", "decision", "idea", "bug"] },
@@ -708,14 +707,14 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         text: str(a.text) ?? str(a.task_text) ?? '',
         milestone_id: str(a.milestone_id) ?? str(a.node_id),
         project_id: str(a.project_id), domain_id: str(a.domain_id), new_project: str(a.new_project), new_milestone: str(a.new_milestone),
-        due_on: str(a.due_on), today: a.today === true, priority: str(a.priority), notes: str(a.notes), type: str(a.type), owner: str(a.owner),
+        due_on: str(a.due_on), priority: str(a.priority), notes: str(a.notes), type: str(a.type), owner: str(a.owner),
         external_key: str(a.external_key),
       });
       const made = r.created_project ? ' (new project and milestone)' : r.created_milestone ? ' (new milestone)' : '';
       return {
         content: [{ type: "text", text: r.already_existed
           ? `Already added earlier (same external_key): ${r.path}. Task ID: ${r.task_id}`
-          : `Added to ${r.path}${made}. Task ID: ${r.task_id}, milestone ID: ${r.milestone_id}` }]
+          : `Added to ${r.path}${made}, on Today. Task ID: ${r.task_id}, milestone ID: ${r.milestone_id}` }]
       };
     }
 

@@ -126,7 +126,6 @@ const addTaskDecl: FunctionDeclaration = {
       new_project: { type: SchemaType.STRING, description: 'Name of the project to create (or reuse) under domain_id.' },
       new_milestone: { type: SchemaType.STRING, description: 'Name of the milestone to create (or reuse) under the project.' },
       due_on: { type: SchemaType.STRING, description: 'Due date YYYY-MM-DD, only when Aamir gives one.' },
-      today: { type: SchemaType.BOOLEAN, description: "Put it on today's list." },
       priority: { type: SchemaType.STRING, description: 'low, medium or high; only when stated or plainly urgent.' },
       notes: { type: SchemaType.STRING, description: "Extra detail that doesn't belong in the task text." },
       type: { type: SchemaType.STRING, description: 'task (default), decision, idea or bug.' }
@@ -182,7 +181,7 @@ async function runTaskTool(name: string, args: Record<string, unknown>): Promise
       await useLifeMapStore.getState().refreshFromDB();
       const made = r.created_project ? ' (new project and milestone)' : r.created_milestone ? ' (new milestone)' : '';
       const note = r.already_existed ? ' It was already there.' : '';
-      return `✓ Added "${args.text}" to ${r.path}${made}. Task ID "${r.task_id}", milestone ID "${r.milestone_id}".${note}\n\n__JSON_PAYLOAD__${JSON.stringify({ type: 'add_task_to_node', nodeId: r.milestone_id, taskText: args.text })}`;
+      return `✓ Added "${args.text}" to ${r.path}${made}, on Today. Task ID "${r.task_id}", milestone ID "${r.milestone_id}".${note}\n\n__JSON_PAYLOAD__${JSON.stringify({ type: 'add_task_to_node', nodeId: r.milestone_id, taskText: args.text })}`;
     }
     if (name === 'update_task') {
       const clear = (v: unknown) => (v === 'none' || v === '' ? null : v);

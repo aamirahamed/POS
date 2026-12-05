@@ -30,7 +30,11 @@ export const TodayCard: FC = () => {
     const list = useMemo(() => todayList(items, today), [items, today]);
     const s = useMemo(() => suggestions(items, today), [items, today]);
     const soon = useMemo(() => upcoming(items, today), [items, today]);
-    const fresh = useMemo(() => recentlyAddedByAgents(items, today), [items, today]);
+    // New tasks already land on Today, so this only lists the ones he has since moved off it
+    const fresh = useMemo(() => {
+        const onToday = new Set(list.map(i => i.task.id));
+        return recentlyAddedByAgents(items, today).filter(i => !onToday.has(i.task.id));
+    }, [items, today, list]);
     const done = list.filter(i => isDone(i.task)).length;
     const dateText = new Intl.DateTimeFormat('en-AU', { weekday: 'long', day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(`${today}T00:00:00Z`));
     const waiting = [

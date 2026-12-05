@@ -13,6 +13,7 @@ import { LifeMapState, LifeMapNode } from '@/types/lifemap';
 import { calculateRadialLayout } from '@/utils/layout';
 import { acceptRemote, differsFromSaved, fetchLifeMapRows, isSaving, loadLifeMap, saveLifeMapChanges, whenSaved } from '@/services/lifeMapRows';
 import { supabase } from '@/lib/supabase';
+import { melbourneToday } from '@/services/tasksService';
 
 // Saves go row by row (lifeMapRows.ts): only the nodes and tasks that changed are written.
 // Debounced sync waits 1.5s after the last change; immediate sync writes now.
@@ -583,7 +584,8 @@ export const useLifeMapStore = create<LifeMapState>()(
                                     ...node.data,
                                     tasks: [
                                         ...(node.data.tasks || []),
-                                        { id: `task-${Date.now()}-${Math.floor(Math.random() * 1000)}`, text, completed: false, status: 'not_started' as const, createdAt: Date.now() }
+                                        // New tasks go on today's list, like the ones agents add
+                                        { id: `task-${Date.now()}-${Math.floor(Math.random() * 1000)}`, text, completed: false, status: 'not_started' as const, createdAt: Date.now(), todayOn: melbourneToday() }
                                     ]
                                 }
                             };

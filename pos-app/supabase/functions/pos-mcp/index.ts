@@ -93,7 +93,6 @@ const buildServer = (db: SupabaseClient) => {
       new_project: z.string().optional(),
       new_milestone: z.string().optional(),
       due_on: z.string().optional().describe('YYYY-MM-DD, only when he gives a date.'),
-      today: z.boolean().optional().describe("Put it on today's list."),
       priority: z.enum(['low', 'medium', 'high']).optional(),
       notes: z.string().optional(),
       type: z.enum(['task', 'decision', 'idea', 'bug']).optional(),
