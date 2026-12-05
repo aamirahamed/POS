@@ -5,30 +5,54 @@ import {
     applyEdgeChanges,
     addEdge,
     Connection,
+    Edge,
     EdgeChange,
     NodeChange
 } from '@xyflow/react';
 import { LifeMapState, LifeMapNode } from '@/types/lifemap';
 import { calculateRadialLayout } from '@/utils/layout';
-import { saveLifeMap, fetchLifeMap } from '@/services/lifeMapService';
+import { acceptRemote, differsFromSaved, fetchLifeMapRows, isSaving, loadLifeMap, saveLifeMapChanges, whenSaved } from '@/services/lifeMapRows';
 import { supabase } from '@/lib/supabase';
 
-// Debounced DB sync — waits 1.5s after last change before writing
+// Saves go row by row (lifeMapRows.ts): only the nodes and tasks that changed are written.
+// Debounced sync waits 1.5s after the last change; immediate sync writes now.
 let syncTimer: ReturnType<typeof setTimeout> | null = null;
-export const debouncedSync = (nodes: LifeMapNode[], edges: any[]) => {
+export const debouncedSync = (nodes: LifeMapNode[]) => {
     if (syncTimer) clearTimeout(syncTimer);
     syncTimer = setTimeout(async () => {
+        syncTimer = null;
         const { data: { user } } = await supabase.auth.getUser();
-        if (user) await saveLifeMap(user.id, nodes, edges);
+        if (user) await saveLifeMapChanges(user.id, nodes);
     }, 1500);
 };
 
-// Immediate DB sync — used for high-value writes (resources, etc.) that must not be lost
-const immediateSync = async (nodes: LifeMapNode[], edges: any[]) => {
-    // Cancel any pending debounce to avoid a stale overwrite racing this write
+const immediateSync = async (nodes: LifeMapNode[]) => {
+    // Cancel any pending debounce so an older state can't be saved after this one
     if (syncTimer) { clearTimeout(syncTimer); syncTimer = null; }
     const { data: { user } } = await supabase.auth.getUser();
-    if (user) await saveLifeMap(user.id, nodes, edges);
+    if (user) await saveLifeMapChanges(user.id, nodes);
+};
+
+// Live updates: when Sam, Claude or another tab changes the map, reload it (after any local save
+// finishes, so local edits are never thrown away)
+let liveChannel: ReturnType<typeof supabase.channel> | null = null;
+let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+const scheduleRemoteRefresh = (userId: string, apply: (nodes: LifeMapNode[], edges: Edge[]) => void) => {
+    if (refreshTimer) clearTimeout(refreshTimer);
+    refreshTimer = setTimeout(async () => {
+        refreshTimer = null;
+        if (syncTimer || isSaving()) return scheduleRemoteRefresh(userId, apply);
+        try {
+            const { nodeRows, taskRows } = await fetchLifeMapRows(userId);
+            if (!differsFromSaved(nodeRows, taskRows)) return; // our own save echoing back
+            const map = acceptRemote(nodeRows, taskRows);
+            const migrated = migrateNodesAndEdges(map.nodes, map.edges);
+            const { nodes, edges } = ensureInboxExists(migrated.nodes, migrated.edges);
+            apply(nodes, edges);
+        } catch (e) {
+            console.error('Life Map live refresh failed:', e);
+        }
+    }, 800);
 };
 
 
@@ -347,27 +371,50 @@ export const useLifeMapStore = create<LifeMapState>()(
                 nodeToDelete: null,
                 setNodeToDelete: (id) => set({ nodeToDelete: id }),
 
-                // Load from Supabase on app start (falls back to localStorage, or seeds DB if DB is empty)
+                // Load from Supabase (lifemap_nodes / lifemap_tasks), then follow live changes
                 loadFromDB: async () => {
                     const { data: { user } } = await supabase.auth.getUser();
                     if (!user) return;
-                    const map = await fetchLifeMap(user.id);
-                    if (map?.nodes?.length) {
-                        const migrated = migrateNodesAndEdges(map.nodes, map.edges || []);
+                    const map = await loadLifeMap(user.id);
+                    if (map.nodes.length) {
+                        const migrated = migrateNodesAndEdges(map.nodes, map.edges);
                         const { nodes: layoutedNodes, edges: layoutedEdges } = ensureInboxExists(migrated.nodes, migrated.edges);
                         set({ nodes: layoutedNodes, edges: layoutedEdges });
-                        
-                        // Force a sync back to Supabase to persist the migrated state
-                        await saveLifeMap(user.id, layoutedNodes, layoutedEdges);
+                        // Writes only what the migration or inbox check changed (normally nothing)
+                        await saveLifeMapChanges(user.id, layoutedNodes);
                     } else {
-                        // DB has no saved map for this user yet.
-                        // If current local state has rich data, seed Supabase with it!
-                        const { nodes, edges } = get();
-                        if (nodes && nodes.length > 0) {
-                            await saveLifeMap(user.id, nodes, edges);
-                        }
+                        // No map in the database yet: seed it from this browser's copy
+                        const { nodes } = get();
+                        if (nodes && nodes.length > 0) await saveLifeMapChanges(user.id, nodes);
+                    }
+
+                    if (!liveChannel) {
+                        const apply = (nodes: LifeMapNode[], edges: Edge[]) => set({ nodes, edges });
+                        liveChannel = supabase.channel('lifemap-rows')
+                            .on('postgres_changes', { event: '*', schema: 'public', table: 'lifemap_nodes', filter: `user_id=eq.${user.id}` }, () => scheduleRemoteRefresh(user.id, apply))
+                            .on('postgres_changes', { event: '*', schema: 'public', table: 'lifemap_tasks', filter: `user_id=eq.${user.id}` }, () => scheduleRemoteRefresh(user.id, apply))
+                            .subscribe();
                     }
                 },
+                // Reloads after an agent wrote to the database directly (e.g. Sam's add_task), so the next step
+                // sees the change without waiting for the live update. Local edits are saved first.
+                refreshFromDB: async () => {
+                    const { data: { user } } = await supabase.auth.getUser();
+                    if (!user) return;
+                    if (syncTimer) {
+                        clearTimeout(syncTimer);
+                        syncTimer = null;
+                        await saveLifeMapChanges(user.id, get().nodes);
+                    }
+                    await whenSaved();
+                    const { nodeRows, taskRows } = await fetchLifeMapRows(user.id);
+                    if (!differsFromSaved(nodeRows, taskRows)) return;
+                    const map = acceptRemote(nodeRows, taskRows);
+                    const migrated = migrateNodesAndEdges(map.nodes, map.edges);
+                    const { nodes, edges } = ensureInboxExists(migrated.nodes, migrated.edges);
+                    set({ nodes, edges });
+                },
+
                 confirmDeleteNode: () => {
                     const state = get();
                     const id = state.nodeToDelete;
@@ -390,7 +437,7 @@ export const useLifeMapStore = create<LifeMapState>()(
                     
                     const layouted = calculateRadialLayout(newNodes, newEdges);
                     set({ nodes: layouted.nodes, edges: newEdges, nodeToDelete: null });
-                    immediateSync(layouted.nodes, newEdges);
+                    immediateSync(layouted.nodes);
                 },
 
                 addNode: (node) => {
@@ -430,7 +477,7 @@ export const useLifeMapStore = create<LifeMapState>()(
                     const layouted = calculateRadialLayout(newNodes, newEdges);
 
                     set({ nodes: layouted.nodes, edges: newEdges });
-                    immediateSync(layouted.nodes, newEdges);
+                    immediateSync(layouted.nodes);
                     return id;
                 },
 
@@ -471,7 +518,7 @@ export const useLifeMapStore = create<LifeMapState>()(
                     const layouted = calculateRadialLayout(newNodes, newEdges);
 
                     set({ nodes: layouted.nodes, edges: newEdges });
-                    immediateSync(layouted.nodes, newEdges);
+                    immediateSync(layouted.nodes);
                     return id;
                 },
 
@@ -517,11 +564,17 @@ export const useLifeMapStore = create<LifeMapState>()(
                     const layouted = calculateRadialLayout(newNodes, newEdges);
 
                     set({ nodes: layouted.nodes, edges: newEdges });
-                    immediateSync(layouted.nodes, newEdges);
+                    immediateSync(layouted.nodes);
                     return id;
                 },
 
                 addTaskToNode: (nodeId, text) => {
+                    // Every task belongs to a milestone (the database enforces it too)
+                    const target = get().nodes.find(n => n.id === nodeId);
+                    if (!target) throw new Error(`No map item with ID "${nodeId}"`);
+                    if (target.type !== 'milestone') {
+                        throw new Error(`Tasks go inside a milestone, and "${target.data.label}" is a ${target.type}. Pick a milestone under it, or create one first.`);
+                    }
                     const nodes = get().nodes.map(node => {
                         if (node.id === nodeId) {
                             return {
@@ -530,7 +583,7 @@ export const useLifeMapStore = create<LifeMapState>()(
                                     ...node.data,
                                     tasks: [
                                         ...(node.data.tasks || []),
-                                        { id: `task-${Date.now()}`, text, completed: false, createdAt: Date.now() }
+                                        { id: `task-${Date.now()}-${Math.floor(Math.random() * 1000)}`, text, completed: false, status: 'not_started' as const, createdAt: Date.now() }
                                     ]
                                 }
                             };
@@ -540,7 +593,7 @@ export const useLifeMapStore = create<LifeMapState>()(
 
                     const layouted = calculateRadialLayout(nodes, get().edges);
                     set({ nodes: layouted.nodes, lastLayoutTrigger: Date.now() });
-                    immediateSync(layouted.nodes, get().edges);
+                    immediateSync(layouted.nodes);
                 },
 
                 toggleNodeTask: (nodeId, taskId) => {
@@ -570,7 +623,7 @@ export const useLifeMapStore = create<LifeMapState>()(
                         return node;
                     });
                     set({ nodes });
-                    immediateSync(nodes, get().edges);
+                    immediateSync(nodes);
                 },
 
                 deleteTaskFromNode: (nodeId, taskId) => {
@@ -587,7 +640,47 @@ export const useLifeMapStore = create<LifeMapState>()(
                         return node;
                     });
                     set({ nodes });
-                    immediateSync(nodes, get().edges);
+                    immediateSync(nodes);
+                },
+
+                // Changes any task fields (status, today, due date, priority, notes). Status keeps completed
+                // and completedAt in step.
+                updateTask: (taskId, patch) => {
+                    const nodes = get().nodes.map(node => {
+                        if (node.type !== 'milestone' || !node.data.tasks?.some(t => t.id === taskId)) return node;
+                        return {
+                            ...node,
+                            data: {
+                                ...node.data,
+                                tasks: node.data.tasks.map(t => {
+                                    if (t.id !== taskId) return t;
+                                    const next = { ...t, ...patch, updatedAt: Date.now() };
+                                    if (patch.status !== undefined) {
+                                        next.completed = patch.status === 'done';
+                                        next.completedAt = patch.status === 'done' ? (t.completedAt ?? Date.now()) : null;
+                                    }
+                                    return next;
+                                }),
+                            },
+                        };
+                    });
+                    set({ nodes });
+                    immediateSync(nodes);
+                },
+
+                moveTask: (taskId, milestoneId) => {
+                    const state = get();
+                    const target = state.nodes.find(n => n.id === milestoneId);
+                    if (!target || target.type !== 'milestone') throw new Error('Tasks can only move to a milestone');
+                    const task = state.nodes.flatMap(n => n.data.tasks ?? []).find(t => t.id === taskId);
+                    if (!task) return;
+                    const nodes = state.nodes.map(node => {
+                        if (node.id === milestoneId) return { ...node, data: { ...node.data, tasks: [...(node.data.tasks ?? []).filter(t => t.id !== taskId), { ...task, position: undefined }] } };
+                        if (node.data.tasks?.some(t => t.id === taskId)) return { ...node, data: { ...node.data, tasks: node.data.tasks.filter(t => t.id !== taskId) } };
+                        return node;
+                    });
+                    set({ nodes });
+                    immediateSync(nodes);
                 },
 
                 editTaskInNode: (nodeId, taskId, newText) => {
@@ -606,7 +699,7 @@ export const useLifeMapStore = create<LifeMapState>()(
                         return node;
                     });
                     set({ nodes });
-                    immediateSync(nodes, get().edges);
+                    immediateSync(nodes);
                 },
 
                 lastLayoutTrigger: 0,
@@ -621,7 +714,7 @@ export const useLifeMapStore = create<LifeMapState>()(
                         node.id === id ? { ...node, data: { ...node.data, ...data } } : node
                     );
                     set({ nodes });
-                    immediateSync(nodes, get().edges);
+                    immediateSync(nodes);
                 },
 
                 addResource: (nodeId, resource) => {
@@ -644,7 +737,7 @@ export const useLifeMapStore = create<LifeMapState>()(
                     });
                     set({ nodes });
                     // Immediate sync — resources are explicit user intent, must not be lost
-                    immediateSync(nodes, get().edges);
+                    immediateSync(nodes);
                 },
 
                 removeResource: (nodeId, resourceId) => {
@@ -663,7 +756,7 @@ export const useLifeMapStore = create<LifeMapState>()(
                     });
                     set({ nodes });
                     // Immediate sync — deletion is irreversible, must persist right away
-                    immediateSync(nodes, get().edges);
+                    immediateSync(nodes);
                 },
 
                 toggleNodeExpansion: (id) => {
@@ -749,7 +842,7 @@ export const useLifeMapStore = create<LifeMapState>()(
                     
                     const layouted = calculateRadialLayout(newNodes, newEdges);
                     set({ nodes: layouted.nodes, edges: newEdges });
-                    immediateSync(newNodes, newEdges);
+                    immediateSync(newNodes);
                 },
 
                 moveNode: (id, newParentId) => {
@@ -781,7 +874,7 @@ export const useLifeMapStore = create<LifeMapState>()(
 
                     const layouted = calculateRadialLayout(nodes, edges);
                     set({ nodes: layouted.nodes, edges });
-                    immediateSync(nodes, edges);
+                    immediateSync(nodes);
                 },
 
                 renameNode: (id, label) => {
@@ -800,12 +893,16 @@ export const useLifeMapStore = create<LifeMapState>()(
                         return node;
                     });
                     set({ nodes });
-                    immediateSync(nodes, state.edges);
+                    immediateSync(nodes);
                 },
 
                 changeNodeType: (id, type) => {
                     if (id.endsWith('-inbox')) return;
                     const state = get();
+                    const current = state.nodes.find(n => n.id === id);
+                    if (current?.type === 'milestone' && type !== 'milestone' && (current.data.tasks ?? []).length) {
+                        throw new Error(`"${current.data.label}" has tasks, so it has to stay a milestone. Move its tasks first.`);
+                    }
                     let newEdges = [...state.edges];
                     
                     const nodes = state.nodes.map(node => {
@@ -859,7 +956,7 @@ export const useLifeMapStore = create<LifeMapState>()(
                     
                     const layouted = calculateRadialLayout(nodes, newEdges);
                     set({ nodes: layouted.nodes, edges: newEdges });
-                    immediateSync(layouted.nodes, newEdges);
+                    immediateSync(layouted.nodes);
                 },
 
                 setNodes: (nodes) => set({ nodes }),

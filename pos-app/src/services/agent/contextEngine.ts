@@ -2,6 +2,7 @@ import { useLifeMapStore } from "@/store/useLifeMapStore";
 import { useFinanceStore } from "@/store/useFinanceStore";
 import { useProfileStore } from "@/store/useProfileStore";
 import { supabase } from "@/lib/supabase";
+import { melbourneToday } from "@/services/tasksService";
 
 export interface UnifiedContext {
     markdown: string;
@@ -40,6 +41,7 @@ export async function compileUnifiedContext(): Promise<UnifiedContext> {
 
     // 3. Life Map Tree Structure
     const { nodes } = useLifeMapStore.getState();
+    const today = melbourneToday();
     const outlineText = nodes.map(n => {
         const parent = n.data?.parentId ? ` (parent ID: "${n.data.parentId}")` : '';
         let extra = '';
@@ -50,7 +52,11 @@ export async function compileUnifiedContext(): Promise<UnifiedContext> {
             extra += `\n    - Canvases: ${n.data.canvases.map(c => c.title).join(', ')}`;
         }
         if (n.data?.tasks && n.data.tasks.length > 0) {
-            extra += `\n    - Tasks: ${n.data.tasks.map(t => `${t.text} (${t.completed ? 'Done' : 'Todo'})`).join(', ')}`;
+            // IDs and dates so Sam can update a specific task (update_task) and see what's due
+            extra += `\n    - Tasks:\n${n.data.tasks.map(t => {
+                const bits = [t.status ?? (t.completed ? 'done' : 'not_started'), t.dueOn ? `due ${t.dueOn}` : '', t.todayOn === today ? 'on today' : '', t.priority ? `${t.priority} priority` : ''].filter(Boolean);
+                return `      - [task ID "${t.id}"] ${t.text} (${bits.join(', ')})`;
+            }).join('\n')}`;
         }
         return `- [${n.type.toUpperCase()}] ID: "${n.id}", Label: "${n.data?.label}"${parent}${extra}`;
     }).join('\n');
@@ -115,6 +121,7 @@ ${factsText}
 - **Estimated Runway Capacity**: ${financialRunwayMonths === 999 ? "Unlimited/No spending log" : `${financialRunwayMonths.toFixed(1)} months`}
 
 ## 5. ACTIVE LIFE MAP OUTLINE
+Today in Melbourne: ${today} (${new Intl.DateTimeFormat('en-AU', { timeZone: 'Australia/Melbourne', weekday: 'long' }).format(new Date())}). Work out relative dates ("Friday", "next week") from this.
 ${outlineText || "No active projects or milestones in life map."}
 `;
 

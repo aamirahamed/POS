@@ -1,6 +1,6 @@
 import { FC, useState, useEffect } from 'react';
 import { Outlet, NavLink, useLocation } from 'react-router-dom';
-import { LayoutDashboard, Brain, Network, Bell, Settings, LayoutGrid, Briefcase, ShoppingCart, Menu, X, Wallet, BrainCircuit, LogOut } from 'lucide-react';
+import { LayoutDashboard, Brain, Network, ListChecks, Settings, LayoutGrid, Briefcase, ShoppingCart, Menu, X, Wallet, BrainCircuit, LogOut } from 'lucide-react';
 import clsx from 'clsx';
 import { motion, AnimatePresence } from 'framer-motion';
 import CommandCenter from '@/modules/lifemap/components/CommandCenter';
@@ -13,7 +13,7 @@ const NAV_ITEMS = [
     { path: '/brain-gym', label: 'Brain Gym', icon: Brain },
     { path: '/life-map', label: 'Life Map', icon: Network },
     { path: '/mentor', label: 'Life Map Mentor', icon: BrainCircuit },
-    { path: '/reminders', label: 'Reminders', icon: Bell },
+    { path: '/tasks', label: 'Tasks', icon: ListChecks },
     { path: '/wishlist', label: 'Wishlist', icon: LayoutGrid },
     { path: '/jobs', label: 'Job Tracker', icon: Briefcase },
     { path: '/shopping',   label: 'Shopping',          icon: ShoppingCart },

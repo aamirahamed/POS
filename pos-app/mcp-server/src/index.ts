@@ -10,12 +10,9 @@ import {
   fetchLifeMap, 
   createProject, 
   createMilestone, 
-  addTaskToNode,
   createDomain,
   updateNode,
-  updateTask,
   deleteNode,
-  deleteTask,
   getProject,
   searchMap,
   getActivity,
@@ -25,6 +22,7 @@ import {
   addRelation,
   removeRelation
 } from './lifemapService.js';
+import { addTask, deleteTaskById, getMapOutline, listTasks, readTaskRules, TaskView, updateTaskById } from './tasksService.js';
 import {
   createProjectBrief,
   updateProjectBrief,
@@ -44,7 +42,8 @@ import { fileURLToPath } from 'url';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-dotenv.config({ path: path.resolve(__dirname, '../../.env') });
+// quiet: dotenv 17 otherwise prints a banner to stdout, which corrupts the MCP stream
+dotenv.config({ path: path.resolve(__dirname, '../../.env'), quiet: true });
 
 const server = new Server(
   {
@@ -86,17 +85,14 @@ server.setRequestHandler(GetPromptRequestSchema, async (request) => {
         role: "user",
         content: {
           type: "text",
-          text: `You are connected to Aamir's Personal Operating System (POS). You have FULL CRUD capabilities over his Life Map.
+          text: `You are connected to Aamir's Personal Operating System (POS). You have full create, read, update and delete access to his Life Map.
 
-CRITICAL RULES:
-1. The Life Map hierarchy is strictly: Domain -> Project -> Milestone -> Tasks.
-2. Tasks CANNOT be added directly to Domains or Projects. They MUST go inside a Milestone.
-3. If you are planning a completely new software or major initiative, you can use create_domain to start from scratch.
-4. If a relevant Domain exists but no Project, use create_project.
-5. If a relevant Project exists but no Milestone, use create_milestone.
-6. Use add_task_to_node to add action items.
-7. As the project evolves, you can use update_node and update_task to rename items, change statuses, or mark tasks as completed.
-8. If a node or task is no longer relevant, you can use delete_node or delete_task. (Be careful with delete_node as it recursively deletes all children).`
+MAP RULES:
+1. The hierarchy is strictly Domain -> Project -> Milestone -> Task. The database refuses anything else.
+2. Use update_node to rename items or change their status, and delete_node only when asked (it deletes everything under the node).
+3. Never create a domain without asking Aamir.
+
+${readTaskRules()}`
         }
       }
     ]
@@ -144,19 +140,47 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         }
       },
       {
-        name: "add_task_to_node",
-        description: "Adds a task string to a specific Milestone.",
+        name: "get_map_outline",
+        description: "Lists every domain, project and milestone with their IDs and open task counts. Use it to choose where a task goes before add_task.",
+        inputSchema: { type: "object", properties: {} }
+      },
+      {
+        name: "add_task",
+        description: "Adds a to-do to the Life Map. Every task lives in a milestone inside a project inside a domain. Give an existing milestone_id; or a project_id plus new_milestone; or a domain_id plus new_project and new_milestone. Missing homes are created, and an existing project or milestone with the same name is reused. Returns the path, e.g. \"Career › Job search › Applications\": tell Aamir where it went. Read the pos_lifemap_rules prompt for how to choose and name homes.",
         inputSchema: {
           type: "object",
           properties: {
-            node_id: { type: "string", description: "The exact node ID of the target Milestone." },
-            task_text: { type: "string", description: "The text of the task to add." },
-            type: { type: "string", description: "Optional type: task, decision, idea, bug." },
-            owner: { type: "string", description: "Optional owner: me or claude." },
-            position: { type: "number", description: "Optional position integer." },
-            external_key: { type: "string", description: "Optional external idempotency key." }
+            text: { type: "string", description: "The task: starts with a verb, specific, under about 12 words." },
+            milestone_id: { type: "string", description: "An existing milestone to put the task in." },
+            project_id: { type: "string", description: "An existing project; use with new_milestone." },
+            domain_id: { type: "string", description: "An existing domain; use with new_project and new_milestone." },
+            new_project: { type: "string", description: "Name of the project to create (or reuse) under domain_id." },
+            new_milestone: { type: "string", description: "Name of the milestone to create (or reuse) under the project." },
+            due_on: { type: "string", description: "Due date YYYY-MM-DD, only when Aamir gives one." },
+            today: { type: "boolean", description: "Put it on today's list." },
+            priority: { type: "string", enum: ["low", "medium", "high"] },
+            notes: { type: "string", description: "Extra detail that doesn't belong in the task text." },
+            type: { type: "string", enum: ["task", "decision", "idea", "bug"] },
+            owner: { type: "string", enum: ["me", "claude"], description: "Who does it; default me." },
+            external_key: { type: "string", description: "Idempotency key: the same key never creates a second task." }
           },
-          required: ["node_id", "task_text"]
+          required: ["text"]
+        }
+      },
+      {
+        name: "list_tasks",
+        description: "Lists to-dos with their full path. Views: today (picked for today, due today or overdue), overdue, upcoming (due in the next `days` days), open (all not done), recent (added in the last `days` days), done (completed in the last `days` days).",
+        inputSchema: {
+          type: "object",
+          properties: {
+            view: { type: "string", enum: ["today", "overdue", "upcoming", "open", "recent", "done"] },
+            domain_id: { type: "string" },
+            project_id: { type: "string" },
+            milestone_id: { type: "string" },
+            query: { type: "string", description: "Only tasks whose text contains this." },
+            days: { type: "number", description: "Window for upcoming, recent and done (default 7)." },
+            limit: { type: "number" }
+          }
         }
       },
       {
@@ -188,20 +212,25 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       },
       {
         name: "update_task",
-        description: "Updates the text or completion status of an existing task.",
+        description: "Changes a to-do: complete or reopen it, rename it, move it to another milestone, set or clear its due date, put it on or take it off today's list, change priority, type or owner, or add notes. Mark irrelevant tasks dropped rather than deleting them.",
         inputSchema: {
           type: "object",
           properties: {
-            node_id: { type: "string", description: "The ID of the milestone containing the task." },
-            task_id: { type: "string", description: "The ID of the task to update." },
-            text: { type: "string", description: "Optional new text for the task." },
-            completed: { type: "boolean", description: "Optional boolean to mark task as completed or incomplete." },
-            status: { type: "string", description: "Optional status (done, not_started, blocked, parked)." },
-            type: { type: "string", description: "Optional type." },
-            owner: { type: "string", description: "Optional owner." },
-            position: { type: "number", description: "Optional position integer." }
+            task_id: { type: "string" },
+            node_id: { type: "string", description: "Optional: the milestone the task is in (older callers)." },
+            text: { type: "string" },
+            completed: { type: "boolean", description: "Shortcut: true = done, false = not_started." },
+            status: { type: "string", enum: ["not_started", "in_progress", "blocked", "parked", "done", "dropped"] },
+            priority: { type: ["string", "null"], enum: ["low", "medium", "high", null] },
+            due_on: { type: ["string", "null"], description: "YYYY-MM-DD, or null to clear." },
+            today: { type: "boolean", description: "true puts it on today's list; false takes it off." },
+            notes: { type: ["string", "null"] },
+            type: { type: "string", enum: ["task", "decision", "idea", "bug"] },
+            owner: { type: "string", enum: ["me", "claude"] },
+            position: { type: "number" },
+            move_to_milestone_id: { type: "string", description: "Move the task to this milestone." }
           },
-          required: ["node_id", "task_id"]
+          required: ["task_id"]
         }
       },
       {
@@ -217,14 +246,14 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       },
       {
         name: "delete_task",
-        description: "Deletes a specific task from a milestone.",
+        description: "Deletes a task. Only when Aamir asks; otherwise mark it dropped with update_task.",
         inputSchema: {
           type: "object",
           properties: {
-            node_id: { type: "string" },
-            task_id: { type: "string" }
+            task_id: { type: "string" },
+            node_id: { type: "string", description: "Optional: the milestone the task is in." }
           },
-          required: ["node_id", "task_id"]
+          required: ["task_id"]
         }
       },
       {
@@ -606,6 +635,9 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
   };
 });
 
+// A tool argument as a string, or undefined
+const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
+
 server.setRequestHandler(CallToolRequestSchema, async (request) => {
   const { name, arguments: args } = request.params;
 
@@ -665,17 +697,35 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       };
     }
 
-    if (name === "add_task_to_node") {
-      const node_id = String(args?.node_id);
-      const task_text = String(args?.task_text);
-      const type = args?.type ? String(args.type) : undefined;
-      const owner = args?.owner ? String(args.owner) : undefined;
-      const position = args?.position !== undefined ? Number(args.position) : undefined;
-      const external_key = args?.external_key ? String(args.external_key) : undefined;
-      await addTaskToNode(node_id, task_text, type, owner, position, external_key);
+    if (name === "get_map_outline") {
+      return { content: [{ type: "text", text: JSON.stringify(await getMapOutline(), null, 2) }] };
+    }
+
+    if (name === "add_task" || name === "add_task_to_node") {
+      // add_task_to_node is the older name: a milestone and task_text
+      const a = (args ?? {}) as Record<string, unknown>;
+      const r = await addTask({
+        text: str(a.text) ?? str(a.task_text) ?? '',
+        milestone_id: str(a.milestone_id) ?? str(a.node_id),
+        project_id: str(a.project_id), domain_id: str(a.domain_id), new_project: str(a.new_project), new_milestone: str(a.new_milestone),
+        due_on: str(a.due_on), today: a.today === true, priority: str(a.priority), notes: str(a.notes), type: str(a.type), owner: str(a.owner),
+        external_key: str(a.external_key),
+      });
+      const made = r.created_project ? ' (new project and milestone)' : r.created_milestone ? ' (new milestone)' : '';
       return {
-        content: [{ type: "text", text: `Successfully added task to milestone ${node_id}` }]
+        content: [{ type: "text", text: r.already_existed
+          ? `Already added earlier (same external_key): ${r.path}. Task ID: ${r.task_id}`
+          : `Added to ${r.path}${made}. Task ID: ${r.task_id}, milestone ID: ${r.milestone_id}` }]
       };
+    }
+
+    if (name === "list_tasks") {
+      const a = (args ?? {}) as Record<string, unknown>;
+      const result = await listTasks((str(a.view) ?? 'open') as TaskView, {
+        domain_id: str(a.domain_id), project_id: str(a.project_id), milestone_id: str(a.milestone_id), query: str(a.query),
+        days: typeof a.days === 'number' ? a.days : undefined, limit: typeof a.limit === 'number' ? a.limit : undefined,
+      });
+      return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
     }
 
     if (name === "create_domain") {
@@ -701,19 +751,17 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     }
 
     if (name === "update_task") {
-      const node_id = String(args?.node_id);
-      const task_id = String(args?.task_id);
-      const text = args?.text ? String(args.text) : undefined;
-      const completed = args?.completed !== undefined ? Boolean(args.completed) : undefined;
-      const status = args?.status ? String(args.status) : undefined;
-      const type = args?.type ? String(args.type) : undefined;
-      const owner = args?.owner ? String(args.owner) : undefined;
-      const position = args?.position !== undefined ? Number(args.position) : undefined;
-      
-      await updateTask(node_id, task_id, text, completed, status, type, owner, position);
-      return {
-        content: [{ type: "text", text: `Successfully updated task ${task_id}` }]
-      };
+      const a = (args ?? {}) as Record<string, unknown>;
+      const strOrNull = (v: unknown) => (v === null ? null : str(v));
+      const after = await updateTaskById({
+        task_id: String(a.task_id), node_id: str(a.node_id), text: str(a.text),
+        completed: typeof a.completed === 'boolean' ? a.completed : undefined, status: str(a.status),
+        priority: 'priority' in a ? strOrNull(a.priority) : undefined, due_on: 'due_on' in a ? strOrNull(a.due_on) : undefined,
+        today: typeof a.today === 'boolean' ? a.today : undefined, notes: 'notes' in a ? strOrNull(a.notes) : undefined,
+        type: str(a.type), owner: str(a.owner), position: typeof a.position === 'number' ? a.position : undefined,
+        move_to_milestone_id: str(a.move_to_milestone_id),
+      });
+      return { content: [{ type: "text", text: `Updated: ${JSON.stringify(after)}` }] };
     }
 
     if (name === "delete_node") {
@@ -725,12 +773,9 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     }
 
     if (name === "delete_task") {
-      const node_id = String(args?.node_id);
       const task_id = String(args?.task_id);
-      await deleteTask(node_id, task_id);
-      return {
-        content: [{ type: "text", text: `Successfully deleted task ${task_id}` }]
-      };
+      await deleteTaskById(task_id, args?.node_id ? String(args.node_id) : undefined);
+      return { content: [{ type: "text", text: `Deleted task ${task_id}` }] };
     }
 
     if (name === "get_project") {

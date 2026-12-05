@@ -1,6 +1,6 @@
 import { FC, useCallback, useEffect, useState, useRef } from 'react';
 import { supabase } from '@/lib/supabase';
-import { saveLifeMap } from '@/services/lifeMapService';
+import { saveLifeMapChanges } from '@/services/lifeMapRows';
 import {
     ReactFlow,
     Background,
@@ -113,7 +113,8 @@ const LifeMap: FC = () => {
         if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
 
         saveTimeoutRef.current = setTimeout(async () => {
-            await saveLifeMap(userId, nodes, edges);
+            // Writes only the rows that changed (expansion, edits from the canvas)
+            await saveLifeMapChanges(userId, nodes);
             // console.log('Auto-saved to Supabase');
         }, 2000); // 2 second debounce
 

@@ -15,6 +15,14 @@ export interface LifeMapTask {
     createdAt?: number;
     updatedAt?: number;
     completedAt?: number | null;
+    // To-do fields (lifemap_tasks); set by the agents and the dashboard
+    priority?: 'low' | 'medium' | 'high';
+    dueOn?: string; // YYYY-MM-DD
+    todayOn?: string; // YYYY-MM-DD: picked for that day's Today list
+    remindAt?: string; // ISO time; reminders are not delivered yet
+    notes?: string;
+    createdBy?: string; // 'me', 'sam' or 'claude'
+    externalKey?: string; // idempotency key for agents
 }
 
 export type ResourceType = 'youtube' | 'article' | 'attachment' | 'link';
@@ -115,6 +123,9 @@ export interface LifeMapState {
 
     // DB sync
     loadFromDB: () => Promise<void>;
+    updateTask: (taskId: string, patch: Partial<LifeMapTask>) => void;
+    moveTask: (taskId: string, milestoneId: string) => void;
+    refreshFromDB: () => Promise<void>;
 
     // Resource actions
     addResource: (nodeId: string, resource: Resource) => void;

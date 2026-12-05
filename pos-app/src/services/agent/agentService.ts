@@ -5,7 +5,7 @@ import { useLifeMapStore } from "@/store/useLifeMapStore";
 import { useShoppingStore } from "@/store/useShoppingStore";
 import { useMentorStore } from "@/store/useMentorStore";
 import { useFinanceStore } from "@/store/useFinanceStore";
-import { useRemindersStore } from "@/store/useRemindersStore";
+import { addTask, AddTaskArgs, listTasks, TaskView, updateTask } from "@/services/tasksService";
 import { useProfileStore } from "@/store/useProfileStore";
 import { compileUnifiedContext } from "./contextEngine";
 
@@ -111,18 +111,103 @@ const addMilestoneDecl: FunctionDeclaration = {
   }
 };
 
-const addTaskToNodeDecl: FunctionDeclaration = {
-  name: 'add_task_to_node',
-  description: 'Create one or more task checklist items inside a specific Milestone node.',
+// To-do tools: the same operations Claude has through the MCP server (lifemap_add_task in the database).
+// Placement rules: agent-rules/task-placement.md, included in the prompts.
+const addTaskDecl: FunctionDeclaration = {
+  name: 'add_task',
+  description: 'Add a to-do. Every task lives in a milestone inside a project inside a domain. Give an existing milestone_id; or a project_id plus new_milestone; or a domain_id plus new_project and new_milestone. Missing homes are created; a project or milestone with the same name is reused. Call it once per task. Returns the path to tell Aamir where it went.',
   parameters: {
     type: SchemaType.OBJECT,
     properties: {
-      node_id: { type: SchemaType.STRING, description: 'The exact ID of the target Milestone node.' },
-      texts: { type: SchemaType.ARRAY, items: { type: SchemaType.STRING }, description: 'Array of checklist task texts to insert.' }
+      text: { type: SchemaType.STRING, description: 'The task: starts with a verb, specific, under about 12 words.' },
+      milestone_id: { type: SchemaType.STRING, description: 'An existing milestone to put the task in.' },
+      project_id: { type: SchemaType.STRING, description: 'An existing project; use with new_milestone.' },
+      domain_id: { type: SchemaType.STRING, description: 'An existing domain; use with new_project and new_milestone.' },
+      new_project: { type: SchemaType.STRING, description: 'Name of the project to create (or reuse) under domain_id.' },
+      new_milestone: { type: SchemaType.STRING, description: 'Name of the milestone to create (or reuse) under the project.' },
+      due_on: { type: SchemaType.STRING, description: 'Due date YYYY-MM-DD, only when Aamir gives one.' },
+      today: { type: SchemaType.BOOLEAN, description: "Put it on today's list." },
+      priority: { type: SchemaType.STRING, description: 'low, medium or high; only when stated or plainly urgent.' },
+      notes: { type: SchemaType.STRING, description: "Extra detail that doesn't belong in the task text." },
+      type: { type: SchemaType.STRING, description: 'task (default), decision, idea or bug.' }
     },
-    required: ['node_id', 'texts']
+    required: ['text']
   }
 };
+
+const updateTaskDecl: FunctionDeclaration = {
+  name: 'update_task',
+  description: "Change a to-do: complete or reopen it, rename it, move it to another milestone, set or clear its due date, put it on or take it off today's list, change priority or type, or add notes. Mark irrelevant tasks 'dropped' instead of deleting.",
+  parameters: {
+    type: SchemaType.OBJECT,
+    properties: {
+      task_id: { type: SchemaType.STRING, description: 'The task ID from the Life Map outline or list_tasks.' },
+      text: { type: SchemaType.STRING },
+      status: { type: SchemaType.STRING, description: 'not_started, in_progress, blocked, parked, done or dropped.' },
+      due_on: { type: SchemaType.STRING, description: 'YYYY-MM-DD, or "none" to clear it.' },
+      today: { type: SchemaType.BOOLEAN, description: "true puts it on today's list; false takes it off." },
+      priority: { type: SchemaType.STRING, description: 'low, medium, high, or "none" to clear it.' },
+      notes: { type: SchemaType.STRING },
+      type: { type: SchemaType.STRING, description: 'task, decision, idea or bug.' },
+      move_to_milestone_id: { type: SchemaType.STRING, description: 'Move the task to this milestone.' }
+    },
+    required: ['task_id']
+  }
+};
+
+const listTasksDecl: FunctionDeclaration = {
+  name: 'list_tasks',
+  description: 'List to-dos with their path. Views: today (picked for today, due today or overdue), overdue, upcoming (due in the next `days` days), open (everything not done), recent (added in the last `days` days), done (completed in the last `days` days).',
+  parameters: {
+    type: SchemaType.OBJECT,
+    properties: {
+      view: { type: SchemaType.STRING, description: 'today, overdue, upcoming, open, recent or done (default open).' },
+      domain_id: { type: SchemaType.STRING },
+      project_id: { type: SchemaType.STRING },
+      milestone_id: { type: SchemaType.STRING },
+      query: { type: SchemaType.STRING, description: 'Only tasks whose text contains this.' },
+      days: { type: SchemaType.NUMBER, description: 'Window for upcoming, recent and done (default 7).' }
+    }
+  }
+};
+
+const TASK_TOOLS = new Set(['add_task', 'update_task', 'list_tasks']);
+
+// Runs one of the to-do tools and returns the message Sam sees (a failure explains itself, so Sam can
+// correct the call, e.g. by naming a milestone)
+async function runTaskTool(name: string, args: Record<string, unknown>): Promise<string> {
+  try {
+    if (name === 'add_task') {
+      const r = await addTask(args as unknown as AddTaskArgs, 'sam');
+      await useLifeMapStore.getState().refreshFromDB();
+      const made = r.created_project ? ' (new project and milestone)' : r.created_milestone ? ' (new milestone)' : '';
+      const note = r.already_existed ? ' It was already there.' : '';
+      return `✓ Added "${args.text}" to ${r.path}${made}. Task ID "${r.task_id}", milestone ID "${r.milestone_id}".${note}\n\n__JSON_PAYLOAD__${JSON.stringify({ type: 'add_task_to_node', nodeId: r.milestone_id, taskText: args.text })}`;
+    }
+    if (name === 'update_task') {
+      const clear = (v: unknown) => (v === 'none' || v === '' ? null : v);
+      const s = (v: unknown) => (typeof v === 'string' ? v : undefined);
+      const t = await updateTask(String(args.task_id), {
+        text: s(args.text), status: s(args.status), today: typeof args.today === 'boolean' ? args.today : undefined, notes: s(args.notes),
+        type: s(args.type), move_to_milestone_id: s(args.move_to_milestone_id),
+        ...(args.due_on !== undefined ? { due_on: clear(args.due_on) as string | null } : {}),
+        ...(args.priority !== undefined ? { priority: clear(args.priority) as string | null } : {}),
+      });
+      await useLifeMapStore.getState().refreshFromDB();
+      const bits = [t.status, t.due_on ? `due ${t.due_on}` : null, t.today_on ? 'on today' : null, t.priority ? `${t.priority} priority` : null].filter(Boolean);
+      return `✓ Updated "${t.text}" in ${t.path}: ${bits.join(', ')}.`;
+    }
+    const s = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
+    const r = await listTasks((s(args.view) ?? 'open') as TaskView, {
+      domain_id: s(args.domain_id), project_id: s(args.project_id), milestone_id: s(args.milestone_id), query: s(args.query),
+      days: typeof args.days === 'number' ? args.days : undefined,
+    });
+    const lines = r.tasks.map(t => `- [${t.id}] ${t.text} | ${t.path} | ${t.status}${t.due_on ? `, due ${t.due_on}` : ''}${t.today_on === r.today ? ', on today' : ''}${t.priority ? `, ${t.priority}` : ''}`);
+    return `${r.tasks.length} task(s), view "${r.view}", today is ${r.today}:\n${lines.join('\n') || '(none)'}`;
+  } catch (e) {
+    return `✗ ${name} failed: ${e instanceof Error ? e.message : String(e)}`;
+  }
+}
 
 const addResourceToNodeDecl: FunctionDeclaration = {
   name: 'add_resource_to_node',
@@ -138,41 +223,6 @@ const addResourceToNodeDecl: FunctionDeclaration = {
     required: ['node_id', 'title', 'url', 'type']
   }
 };
-
-const addReminderDecl: FunctionDeclaration = {
-  name: 'add_reminder',
-  description: 'Create a new personal reminder or alert in Aamir\'s POS system (e.g. remind me to do X tomorrow).',
-  parameters: {
-    type: SchemaType.OBJECT,
-    properties: {
-      text: { type: SchemaType.STRING, description: 'The text/content of the reminder.' },
-      category: { type: SchemaType.STRING, description: 'Optional category (e.g. "Work", "Personal", "Health", "Career").' },
-      dueDate: { type: SchemaType.STRING, description: 'Optional date or description of when it is due (e.g. "2026-07-23T12:00:00Z" or "tomorrow").' }
-    },
-    required: ['text']
-  }
-};
-
-function parseReminderDueDate(dueDateStr?: string): number | undefined {
-  if (!dueDateStr) return undefined;
-  const lower = dueDateStr.toLowerCase();
-  if (lower.includes('tomorrow')) {
-    const d = new Date();
-    d.setDate(d.getDate() + 1);
-    d.setHours(9, 0, 0, 0); // Tomorrow at 9 AM
-    return d.getTime();
-  }
-  if (lower.includes('today')) {
-    const d = new Date();
-    d.setHours(18, 0, 0, 0); // Today evening
-    return d.getTime();
-  }
-  const timestamp = Date.parse(dueDateStr);
-  if (!isNaN(timestamp)) {
-    return timestamp;
-  }
-  return undefined;
-}
 
 const deleteNodeDecl: FunctionDeclaration = {
   name: 'delete_node',
@@ -259,9 +309,10 @@ const lifemapTools: Tool[] = [{
     addDomainDecl, 
     addProjectDecl, 
     addMilestoneDecl, 
-    addTaskToNodeDecl, 
+    addTaskDecl,
+    updateTaskDecl,
+    listTasksDecl,
     addResourceToNodeDecl,
-    addReminderDecl,
     deleteNodeDecl,
     moveNodeDecl,
     renameNodeDecl,
@@ -288,9 +339,10 @@ const mentorTools: Tool[] = [{
     addDomainDecl, 
     addProjectDecl, 
     addMilestoneDecl, 
-    addTaskToNodeDecl, 
+    addTaskDecl,
+    updateTaskDecl,
+    listTasksDecl,
     addResourceToNodeDecl,
-    addReminderDecl,
     deleteNodeDecl,
     moveNodeDecl,
     renameNodeDecl,
@@ -453,6 +505,17 @@ export async function executeAgentCommand(
   };
 }
 
+// Runs a Life Map store action and returns its error message, if any, so Sam hears why a call failed
+// (e.g. a task aimed at a project instead of a milestone) and can correct it, instead of the reply failing
+const tryStoreAction = (action: () => unknown): string | null => {
+  try {
+    action();
+    return null;
+  } catch (e) {
+    return e instanceof Error ? e.message : String(e);
+  }
+};
+
 // ──────────────────────────────────────────────────────────
 // 5. Life Map Sub-Agent Runner
 // ──────────────────────────────────────────────────────────
@@ -549,12 +612,8 @@ async function executeLifeMapAgent(
             const id = await useLifeMapStore.getState().addMilestone(args.parent_id, label);
             executionMessages.push(`✓ Added Milestone "${label}" under parent ID "${args.parent_id}". Generated Milestone ID: "${id}".\n\n__JSON_PAYLOAD__${JSON.stringify({ type: 'add_milestone', nodeId: id })}`);
         }
-      } else if (call.name === 'add_task_to_node') {
-        const textsToAdd = args.texts && args.texts.length > 0 ? args.texts : (args.text ? [args.text] : []);
-        for (const text of textsToAdd) {
-            await useLifeMapStore.getState().addTaskToNode(args.node_id, text);
-            executionMessages.push(`✓ Added task "${text}" into Milestone node ID "${args.node_id}".\n\n__JSON_PAYLOAD__${JSON.stringify({ type: 'add_task_to_node', nodeId: args.node_id, taskText: text })}`);
-        }
+      } else if (TASK_TOOLS.has(call.name)) {
+        executionMessages.push(await runTaskTool(call.name, args as Record<string, unknown>));
       } else if (call.name === 'add_resource_to_node') {
         const id = `res-${Date.now()}`;
         await useLifeMapStore.getState().addResource(args.node_id, {
@@ -574,12 +633,8 @@ async function executeLifeMapAgent(
         await useLifeMapStore.getState().renameNode(args.node_id, args.label);
         executionMessages.push(`✓ Renamed node ID "${args.node_id}" to "${args.label}".`);
       } else if (call.name === 'change_node_type') {
-        await useLifeMapStore.getState().changeNodeType(args.node_id, args.type);
-        executionMessages.push(`✓ Changed type of node ID "${args.node_id}" to "${args.type}".`);
-      } else if (call.name === 'add_reminder') {
-        const parsedDue = parseReminderDueDate(args.dueDate);
-        await useRemindersStore.getState().addReminder(args.text, args.category || 'General', parsedDue);
-        executionMessages.push(`✓ Created reminder "${args.text}" (Category: "${args.category || 'General'}"${args.dueDate ? `, Due: ${args.dueDate}` : ''}).`);
+        const failed = tryStoreAction(() => useLifeMapStore.getState().changeNodeType(args.node_id, args.type));
+        executionMessages.push(failed ? `✗ Could not change the type: ${failed}` : `✓ Changed type of node ID "${args.node_id}" to "${args.type}".`);
       } else if (call.name === 'update_user_fact') {
         await useProfileStore.getState().updateFact(args.key, args.value);
         executionMessages.push(`✓ Updated user profile fact "${args.key}" to "${args.value}".`);
@@ -694,12 +749,8 @@ export async function executeMentorAgent(
             const id = await useLifeMapStore.getState().addMilestone(args.parent_id, label);
             executionMessage += `✓ Added Milestone "${label}" under parent ID "${args.parent_id}". Generated Milestone ID: "${id}".\n\n__JSON_PAYLOAD__${JSON.stringify({ type: 'add_milestone', nodeId: id })}\n`;
         }
-      } else if (call.name === 'add_task_to_node') {
-        const textsToAdd = args.texts && args.texts.length > 0 ? args.texts : (args.text ? [args.text] : []);
-        for (const text of textsToAdd) {
-            await useLifeMapStore.getState().addTaskToNode(args.node_id, text);
-            executionMessage += `✓ Added task "${text}" into Milestone node ID "${args.node_id}".\n\n__JSON_PAYLOAD__${JSON.stringify({ type: 'add_task_to_node', nodeId: args.node_id })}\n`;
-        }
+      } else if (TASK_TOOLS.has(call.name)) {
+        executionMessage = await runTaskTool(call.name, args as Record<string, unknown>);
       } else if (call.name === 'add_resource_to_node') {
         const id = `res-${Date.now()}`;
         await useLifeMapStore.getState().addResource(args.node_id, {
@@ -719,12 +770,8 @@ export async function executeMentorAgent(
         await useLifeMapStore.getState().renameNode(args.node_id, args.label);
         executionMessage = `✓ Renamed node ID "${args.node_id}" to "${args.label}".`;
       } else if (call.name === 'change_node_type') {
-        await useLifeMapStore.getState().changeNodeType(args.node_id, args.type);
-        executionMessage = `✓ Changed type of node ID "${args.node_id}" to "${args.type}".`;
-      } else if (call.name === 'add_reminder') {
-        const parsedDue = parseReminderDueDate(args.dueDate);
-        await useRemindersStore.getState().addReminder(args.text, args.category || 'General', parsedDue);
-        executionMessage = `✓ Created reminder "${args.text}" (Category: "${args.category || 'General'}"${args.dueDate ? `, Due: ${args.dueDate}` : ''}).`;
+        const failed = tryStoreAction(() => useLifeMapStore.getState().changeNodeType(args.node_id, args.type));
+        executionMessage = failed ? `✗ Could not change the type: ${failed}` : `✓ Changed type of node ID "${args.node_id}" to "${args.type}".`;
       } else if (call.name === 'update_mentor_profile') {
         await useMentorStore.getState().updateProfileMemory(args.content);
         executionMessage = `✓ Updated dynamic profile memory.`;
