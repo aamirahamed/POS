@@ -11,14 +11,17 @@ import {
 } from '@xyflow/react';
 import { LifeMapState, LifeMapNode } from '@/types/lifemap';
 import { calculateRadialLayout } from '@/utils/layout';
-import { acceptRemote, differsFromSaved, fetchLifeMapRows, isSaving, loadLifeMap, saveLifeMapChanges, whenSaved } from '@/services/lifeMapRows';
+import { acceptRemote, differsFromSaved, fetchLifeMapRows, saveLifeMapChanges, whenSaved } from '@/services/lifeMapRows';
 import { supabase } from '@/lib/supabase';
 import { melbourneToday } from '@/services/tasksService';
 
 // Saves go row by row (lifeMapRows.ts): only the nodes and tasks that changed are written.
 // Debounced sync waits 1.5s after the last change; immediate sync writes now.
 let syncTimer: ReturnType<typeof setTimeout> | null = null;
+let localEdits = 0; // counts edits, so a load can tell whether one happened while it was fetching
+const pendingSyncs = new Set<Promise<void>>();
 export const debouncedSync = (nodes: LifeMapNode[]) => {
+    localEdits++;
     if (syncTimer) clearTimeout(syncTimer);
     syncTimer = setTimeout(async () => {
         syncTimer = null;
@@ -27,11 +30,32 @@ export const debouncedSync = (nodes: LifeMapNode[]) => {
     }, 1500);
 };
 
-const immediateSync = async (nodes: LifeMapNode[]) => {
+const immediateSync = (nodes: LifeMapNode[]) => {
+    localEdits++;
     // Cancel any pending debounce so an older state can't be saved after this one
     if (syncTimer) { clearTimeout(syncTimer); syncTimer = null; }
-    const { data: { user } } = await supabase.auth.getUser();
-    if (user) await saveLifeMapChanges(user.id, nodes);
+    const save: Promise<void> = supabase.auth.getUser()
+        .then(({ data: { user } }) => (user ? saveLifeMapChanges(user.id, nodes) : undefined))
+        .catch(e => console.error('Life Map save failed:', e))
+        .finally(() => pendingSyncs.delete(save));
+    pendingSyncs.add(save);
+};
+
+// Reads the map once local edits are saved, and again if one was made during the read. Otherwise a load
+// (every page does one) could put back the version from before the edit.
+const readAfterSaves = async (userId: string) => {
+    for (;;) {
+        if (syncTimer) {
+            clearTimeout(syncTimer);
+            syncTimer = null;
+            await saveLifeMapChanges(userId, useLifeMapStore.getState().nodes);
+        }
+        while (pendingSyncs.size) await Promise.all(pendingSyncs);
+        await whenSaved();
+        const editsBefore = localEdits;
+        const rows = await fetchLifeMapRows(userId);
+        if (localEdits === editsBefore) return rows;
+    }
 };
 
 // Live updates: when Sam, Claude or another tab changes the map, reload it (after any local save
@@ -42,9 +66,8 @@ const scheduleRemoteRefresh = (userId: string, apply: (nodes: LifeMapNode[], edg
     if (refreshTimer) clearTimeout(refreshTimer);
     refreshTimer = setTimeout(async () => {
         refreshTimer = null;
-        if (syncTimer || isSaving()) return scheduleRemoteRefresh(userId, apply);
         try {
-            const { nodeRows, taskRows } = await fetchLifeMapRows(userId);
+            const { nodeRows, taskRows } = await readAfterSaves(userId);
             if (!differsFromSaved(nodeRows, taskRows)) return; // our own save echoing back
             const map = acceptRemote(nodeRows, taskRows);
             const migrated = migrateNodesAndEdges(map.nodes, map.edges);
@@ -358,7 +381,8 @@ export const useLifeMapStore = create<LifeMapState>()(
                 edges: initEdges,
 
                 focusedProjectId: null,
-                setFocusedProject: (id) => set({ focusedProjectId: id }),
+                focusedTaskId: null,
+                setFocusedProject: (id, taskId) => set({ focusedProjectId: id, focusedTaskId: taskId ?? null }),
 
                 selectedExecutionNodeId: null,
                 setSelectedExecutionNodeId: (id) => set({ selectedExecutionNodeId: id }),
@@ -376,7 +400,8 @@ export const useLifeMapStore = create<LifeMapState>()(
                 loadFromDB: async () => {
                     const { data: { user } } = await supabase.auth.getUser();
                     if (!user) return;
-                    const map = await loadLifeMap(user.id);
+                    const { nodeRows, taskRows } = await readAfterSaves(user.id);
+                    const map = acceptRemote(nodeRows, taskRows);
                     if (map.nodes.length) {
                         const migrated = migrateNodesAndEdges(map.nodes, map.edges);
                         const { nodes: layoutedNodes, edges: layoutedEdges } = ensureInboxExists(migrated.nodes, migrated.edges);
@@ -402,13 +427,7 @@ export const useLifeMapStore = create<LifeMapState>()(
                 refreshFromDB: async () => {
                     const { data: { user } } = await supabase.auth.getUser();
                     if (!user) return;
-                    if (syncTimer) {
-                        clearTimeout(syncTimer);
-                        syncTimer = null;
-                        await saveLifeMapChanges(user.id, get().nodes);
-                    }
-                    await whenSaved();
-                    const { nodeRows, taskRows } = await fetchLifeMapRows(user.id);
+                    const { nodeRows, taskRows } = await readAfterSaves(user.id);
                     if (!differsFromSaved(nodeRows, taskRows)) return;
                     const map = acceptRemote(nodeRows, taskRows);
                     const migrated = migrateNodesAndEdges(map.nodes, map.edges);
@@ -657,6 +676,8 @@ export const useLifeMapStore = create<LifeMapState>()(
                                 tasks: node.data.tasks.map(t => {
                                     if (t.id !== taskId) return t;
                                     const next = { ...t, ...patch, updatedAt: Date.now() };
+                                    // Picked for a different day: it starts at the bottom of that list
+                                    if ('todayOn' in patch && patch.todayOn !== t.todayOn && !('todayOrder' in patch)) next.todayOrder = undefined;
                                     if (patch.status !== undefined) {
                                         next.completed = patch.status === 'done';
                                         next.completedAt = patch.status === 'done' ? (t.completedAt ?? Date.now()) : null;
@@ -666,6 +687,16 @@ export const useLifeMapStore = create<LifeMapState>()(
                             },
                         };
                     });
+                    set({ nodes });
+                    immediateSync(nodes);
+                },
+
+                // The Today list in its new order, after a drag
+                reorderToday: (taskIds) => {
+                    const place = new Map(taskIds.map((id, i) => [id, i]));
+                    const nodes = get().nodes.map(node => (node.data.tasks?.some(t => place.has(t.id))
+                        ? { ...node, data: { ...node.data, tasks: node.data.tasks.map(t => (place.has(t.id) ? { ...t, todayOrder: place.get(t.id) } : t)) } }
+                        : node));
                     set({ nodes });
                     immediateSync(nodes);
                 },

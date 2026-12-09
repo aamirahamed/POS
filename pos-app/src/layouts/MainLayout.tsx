@@ -125,7 +125,8 @@ const MainLayout: FC = () => {
         return () => window.removeEventListener('keydown', handler);
     }, []);
 
-    const isFocused = !!focusedProjectId;
+    // Lock In hides the sidebar, but only on its own screen: elsewhere there'd be no way back
+    const isFocused = !!focusedProjectId && location.pathname === '/life-map';
 
     return (
         <div className="flex h-screen w-full bg-background text-text-primary overflow-hidden">

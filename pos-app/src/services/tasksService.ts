@@ -146,7 +146,8 @@ export const listTasks = async (view: TaskView = 'open', opts: { project_id?: st
     if (opts.query) q = q.ilike('text', `%${opts.query.replace(/[%_]/g, m => `\\${m}`)}%`);
     q = view === 'recent' ? q.order('created_at', { ascending: false })
         : view === 'done' ? q.order('completed_at', { ascending: false })
-            : q.order('due_on', { ascending: true, nullsFirst: false }).order('created_at', { ascending: true });
+            : view === 'today' ? q.order('today_order', { ascending: true, nullsFirst: false }).order('created_at', { ascending: true }) // his own order
+                : q.order('due_on', { ascending: true, nullsFirst: false }).order('created_at', { ascending: true });
     const { data, error } = await q.limit(opts.limit ?? 100);
     if (error) throw new Error(`Failed to list tasks: ${error.message}`);
     return { today, view, tasks: (data ?? []) as TaskListItem[] };

@@ -51,7 +51,7 @@ export const listTasks = async (db: Db, a: { view?: View; days?: number; project
   let q = db.from('lifemap_task_list').select(TASK_COLUMNS);
   if (view === 'done') q = q.eq('status', 'done').gte('completed_at', `${addDays(today, -days)}T00:00:00Z`);
   else q = q.in('status', OPEN);
-  // Today mirrors the dashboard: picked for today or due today (overdue ones are listed separately)
+  // Today mirrors the dashboard: picked for today or due today (overdue ones are listed separately), in his own order
   if (view === 'today') q = q.or(`today_on.eq.${today},due_on.eq.${today}`);
   if (view === 'overdue') q = q.lt('due_on', today);
   if (view === 'upcoming') q = q.gt('due_on', today).lte('due_on', addDays(today, days));
@@ -60,7 +60,8 @@ export const listTasks = async (db: Db, a: { view?: View; days?: number; project
   if (a.query) q = q.ilike('text', `%${a.query.replace(/[%_]/g, m => `\\${m}`)}%`);
   q = view === 'recent' ? q.order('created_at', { ascending: false })
     : view === 'done' ? q.order('completed_at', { ascending: false })
-      : q.order('due_on', { ascending: true, nullsFirst: false }).order('created_at', { ascending: true });
+      : view === 'today' ? q.order('today_order', { ascending: true, nullsFirst: false }).order('created_at', { ascending: true })
+        : q.order('due_on', { ascending: true, nullsFirst: false }).order('created_at', { ascending: true });
   const { data, error } = await q.limit(a.limit ?? 30);
   if (error) fail(`Couldn't list tasks: ${error.message}`);
   const tasks = (data ?? []) as TaskRow[];

@@ -47,13 +47,14 @@ describe('todayList', () => {
         expect(ids(todayList(items, TODAY))).toEqual(['open', 'doneToday']);
     });
 
-    it('puts due-today first, then high priority', () => {
+    it('keeps his order, with new tasks at the bottom whatever their priority', () => {
         const items = flattenTasks(map([
-            task('low', { todayOn: TODAY, priority: 'low' }),
-            task('high', { todayOn: TODAY, priority: 'high' }),
-            task('due', { dueOn: TODAY }),
+            task('newHigh', { todayOn: TODAY, priority: 'high', createdAt: at(TODAY, 9) }),
+            task('older', { todayOn: TODAY, createdAt: at('2026-11-20') }),
+            task('second', { todayOn: TODAY, todayOrder: 1 }),
+            task('first', { dueOn: TODAY, todayOrder: 0 }),
         ]));
-        expect(ids(todayList(items, TODAY))).toEqual(['due', 'high', 'low']);
+        expect(ids(todayList(items, TODAY))).toEqual(['first', 'second', 'older', 'newHigh']);
     });
 });
 

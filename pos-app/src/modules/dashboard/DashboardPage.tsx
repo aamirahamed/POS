@@ -6,8 +6,8 @@ import { CalendarSection } from './components/CalendarSection';
 import { BrainGymCard } from './components/BrainGymCard';
 import { TodayCard } from '@/modules/tasks/components/TodayCard';
 import { useTaskItems, useToday } from '@/modules/tasks/useTasks';
-import { isDone, suggestions, todayList, upcoming } from '@/modules/tasks/taskSelectors';
-import { Sparkles, Bot, Map, ShoppingCart, Zap, ListChecks, Calendar, Sun, AlertCircle, CalendarDays } from 'lucide-react';
+import { suggestions, todayList } from '@/modules/tasks/taskSelectors';
+import { Sparkles, Bot, Map, ShoppingCart, Zap, ListChecks, Calendar } from 'lucide-react';
 import { format } from 'date-fns';
 import { useProfileStore } from '@/store/useProfileStore';
 
@@ -35,9 +35,7 @@ const DashboardPage: FC = () => {
 
     // Derived Stats
     const todays = useMemo(() => todayList(tasks, today), [tasks, today]);
-    const todayDone = todays.filter(i => isDone(i.task)).length;
     const overdue = useMemo(() => suggestions(tasks, today).overdue.length, [tasks, today]);
-    const dueThisWeek = useMemo(() => upcoming(tasks, today).length, [tasks, today]);
 
     const hour = now.getHours();
     const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
@@ -77,34 +75,16 @@ const DashboardPage: FC = () => {
                             </span>
                         </div>
                     </div>
-                    <div className="flex flex-wrap items-center gap-3 pt-4">
-                        <div className="flex items-center gap-2 bg-surface px-3.5 py-2 rounded-xl border border-border text-sm">
-                            <Sun size={14} className="text-amber-300" />
-                            <span className="font-medium text-white">{todayDone}/{todays.length}</span>
-                            <span className="text-text-secondary">done today</span>
-                        </div>
-                        <div className="flex items-center gap-2 bg-surface px-3.5 py-2 rounded-xl border border-border text-sm">
-                            <AlertCircle size={14} className={overdue ? 'text-rose-300' : 'text-text-secondary'} />
-                            <span className="font-medium text-white">{overdue}</span>
-                            <span className="text-text-secondary">overdue</span>
-                        </div>
-                        <div className="flex items-center gap-2 bg-surface px-3.5 py-2 rounded-xl border border-border text-sm">
-                            <CalendarDays size={14} className="text-sky-300" />
-                            <span className="font-medium text-white">{dueThisWeek}</span>
-                            <span className="text-text-secondary">due this week</span>
-                        </div>
-                    </div>
                 </section>
 
                 {/* ── TWO-ZONE GRID ─────────────────────────────────────── */}
                 <div className="flex flex-col gap-6 lg:gap-8">
 
-                    <BrainGymCard />
-
                     {/* ══ ZONE 1: TODAY ══════════════════════════════════════
                         The day's short list; everything else is one click away */}
                     <TodayCard />
 
+                    <BrainGymCard />
 
                     {/* ══ ZONE 2: OPERATIONAL AWARENESS ══════════════════════
                         A single unified surface for all roster/calendar widgets. */}

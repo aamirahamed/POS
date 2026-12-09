@@ -31,6 +31,7 @@ interface TaskRow {
     priority: LifeMapTask['priority'] | null;
     due_on: string | null;
     today_on: string | null;
+    today_order: number | null;
     remind_at: string | null;
     notes: string | null;
     created_by: string | null;
@@ -41,11 +42,11 @@ interface TaskRow {
 }
 
 const NODE_COLUMNS = 'user_id, id, type, parent_id, label, status, data, created_at, updated_at';
-const TASK_COLUMNS = 'user_id, id, milestone_id, text, status, type, owner, position, priority, due_on, today_on, remind_at, notes, created_by, external_key, extra, completed_at, created_at, updated_at';
+const TASK_COLUMNS = 'user_id, id, milestone_id, text, status, type, owner, position, priority, due_on, today_on, today_order, remind_at, notes, created_by, external_key, extra, completed_at, created_at, updated_at';
 
 // Node data kept in columns, or not worth storing (editing is transient UI state)
 const NODE_DATA_OMIT = new Set(['label', 'status', 'parentId', 'tasks', 'editing', 'createdAt', 'updatedAt']);
-const TASK_FIELDS = new Set(['id', 'text', 'completed', 'status', 'type', 'owner', 'position', 'priority', 'dueOn', 'todayOn', 'remindAt',
+const TASK_FIELDS = new Set(['id', 'text', 'completed', 'status', 'type', 'owner', 'position', 'priority', 'dueOn', 'todayOn', 'todayOrder', 'remindAt',
     'notes', 'createdBy', 'externalKey', 'external_key', 'createdAt', 'updatedAt', 'completedAt']);
 
 const toIso = (ms: number | null | undefined) => (typeof ms === 'number' ? new Date(ms).toISOString() : null);
@@ -73,6 +74,7 @@ const rowToTask = (r: TaskRow): LifeMapTask => ({
     priority: r.priority ?? undefined,
     dueOn: r.due_on ?? undefined,
     todayOn: r.today_on ?? undefined,
+    todayOrder: r.today_order ?? undefined,
     remindAt: r.remind_at ?? undefined,
     notes: r.notes ?? undefined,
     createdBy: r.created_by ?? undefined,
@@ -170,6 +172,7 @@ const taskToRow = (userId: string, milestoneId: string, t: LifeMapTask): TaskRow
         priority: t.priority ?? null,
         due_on: t.dueOn ?? null,
         today_on: t.todayOn ?? null,
+        today_order: t.todayOrder ?? null,
         remind_at: t.remindAt ?? null,
         notes: t.notes ?? null,
         created_by: t.createdBy ?? 'me',

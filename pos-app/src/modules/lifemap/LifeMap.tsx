@@ -169,8 +169,8 @@ const LifeMap: FC = () => {
 
     return (
         <div className="h-full w-full bg-background relative flex flex-col">
-            {/* View Toggle Bar */}
-            <div className="absolute top-6 left-6 z-40 bg-[#121214]/80 p-1.5 rounded-xl border border-white/10 backdrop-blur-md flex items-center gap-1 shadow-lg">
+            {/* View Toggle Bar (it would sit on top of the Lock In screen) */}
+            {!focusedProjectId && <div className="absolute top-6 left-6 z-40 bg-[#121214]/80 p-1.5 rounded-xl border border-white/10 backdrop-blur-md flex items-center gap-1 shadow-lg">
                 <button
                     onClick={() => setActiveView('domains')}
                     className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-all ${activeView === 'domains' ? 'bg-white/10 text-white shadow-sm' : 'text-text-secondary hover:text-text-primary hover:bg-white/5'}`}
@@ -191,7 +191,7 @@ const LifeMap: FC = () => {
                 >
                     <History size={16} /> Log
                 </button>
-            </div>
+            </div>}
 
             {/* Needs You Banner */}
             {!focusedProjectId && <NeedsYouBanner />}

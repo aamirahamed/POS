@@ -3,7 +3,8 @@
 //
 // Today = tasks picked for today, plus tasks due today. Finished ones stay (ticked) for the rest of the
 // day. Overdue tasks are suggested in the morning, never forced onto Today. Unfinished picks from an
-// earlier day don't roll over by themselves: they're offered as "from yesterday".
+// earlier day don't roll over by themselves: they're offered as "from before". The list's order is his own
+// (todayOrder, set by dragging); tasks without one go at the bottom, oldest first.
 
 import { LifeMapNode, LifeMapTask } from '@/types/lifemap';
 
@@ -66,11 +67,8 @@ export const todayList = (items: TaskItem[], today: string): TaskItem[] =>
     items
         .filter(i => isOnToday(i.task, today) && (isOpen(i.task) || doneToday(i.task, today)))
         .sort((a, b) => Number(isDone(a.task)) - Number(isDone(b.task))
-            || Number(b.task.dueOn === today) - Number(a.task.dueOn === today)
-            || rankPriority(a.task) - rankPriority(b.task)
+            || (a.task.todayOrder ?? Number.MAX_SAFE_INTEGER) - (b.task.todayOrder ?? Number.MAX_SAFE_INTEGER)
             || (a.task.createdAt ?? 0) - (b.task.createdAt ?? 0));
-
-const rankPriority = (t: LifeMapTask) => (t.priority === 'high' ? 0 : t.priority === 'medium' ? 1 : t.priority === 'low' ? 3 : 2);
 
 export interface Suggestions {
     fromYesterday: TaskItem[]; // picked for an earlier day, not finished

@@ -44,7 +44,7 @@ const buildServer = (db: SupabaseClient) => {
 
   server.registerTool('list_tasks', {
     title: 'List tasks',
-    description: "Lists to-dos. Views: today (picked for today or due today; the default), overdue, upcoming (due in the next `days` days), open (everything not done), recent (added in the last `days` days), done (finished in the last `days` days).",
+    description: "Lists to-dos. Views: today (picked for today or due today, in the order he set, most important first; the default), overdue, upcoming (due in the next `days` days), open (everything not done), recent (added in the last `days` days), done (finished in the last `days` days).",
     inputSchema: z.object({
       view: z.enum(['today', 'overdue', 'upcoming', 'open', 'recent', 'done']).optional(),
       days: z.number().int().min(1).max(90).optional().describe('Window for upcoming, recent and done (default 7).'),

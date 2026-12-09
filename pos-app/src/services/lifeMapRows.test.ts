@@ -45,8 +45,8 @@ const seed = () => {
         { user_id: U, id: 'm1', type: 'milestone', parent_id: 'p1', label: 'Applications', status: null, data: { resources: [{ url: 'https://x.test', id: 'r1', title: 'X', type: 'link' }], notes: '', hue: 210 }, created_at: '2026-01-01T00:00:00+00:00', updated_at: '2026-01-02T00:00:00+00:00' },
     ];
     db.lifemap_tasks = [
-        { user_id: U, id: 't1', milestone_id: 'm1', text: 'Apply to A', status: 'done', type: 'task', owner: 'me', position: 0, priority: null, due_on: null, today_on: null, remind_at: null, notes: null, created_by: 'me', external_key: null, extra: {}, completed_at: '2026-02-01T10:00:00.5+00:00', created_at: '2026-01-05T00:00:00+00:00', updated_at: '2026-02-01T10:00:00+00:00' },
-        { user_id: U, id: 't2', milestone_id: 'm1', text: 'Apply to B', status: 'not_started', type: 'task', owner: 'me', position: 1, priority: 'high', due_on: '2026-03-01', today_on: null, remind_at: null, notes: null, created_by: 'sam', external_key: null, extra: {}, completed_at: null, created_at: '2026-01-06T00:00:00+00:00', updated_at: '2026-01-06T00:00:00+00:00' },
+        { user_id: U, id: 't1', milestone_id: 'm1', text: 'Apply to A', status: 'done', type: 'task', owner: 'me', position: 0, priority: null, due_on: null, today_on: null, today_order: null, remind_at: null, notes: null, created_by: 'me', external_key: null, extra: {}, completed_at: '2026-02-01T10:00:00.5+00:00', created_at: '2026-01-05T00:00:00+00:00', updated_at: '2026-02-01T10:00:00+00:00' },
+        { user_id: U, id: 't2', milestone_id: 'm1', text: 'Apply to B', status: 'not_started', type: 'task', owner: 'me', position: 1, priority: 'high', due_on: '2026-03-01', today_on: null, today_order: null, remind_at: null, notes: null, created_by: 'sam', external_key: null, extra: {}, completed_at: null, created_at: '2026-01-06T00:00:00+00:00', updated_at: '2026-01-06T00:00:00+00:00' },
     ];
     writes.length = 0;
 };

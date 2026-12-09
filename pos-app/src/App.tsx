@@ -38,7 +38,7 @@ function App() {
           </Route>
         </Routes>
       </BrowserRouter>
-      <Toaster />
+      <Toaster theme="dark" />
     </AuthWrapper>
   );
 }

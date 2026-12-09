@@ -19,6 +19,7 @@ export interface LifeMapTask {
     priority?: 'low' | 'medium' | 'high';
     dueOn?: string; // YYYY-MM-DD
     todayOn?: string; // YYYY-MM-DD: picked for that day's Today list
+    todayOrder?: number; // place on the Today list, set by dragging; none = at the bottom
     remindAt?: string; // ISO time; reminders are not delivered yet
     notes?: string;
     createdBy?: string; // 'me', 'sam' or 'claude'
@@ -76,13 +77,14 @@ export interface LifeMapState {
     nodes: LifeMapNode[];
     edges: Edge[];
     focusedProjectId: string | null;
+    focusedTaskId: string | null; // the task Lock In was started from, if any
     
     addNode: (node: LifeMapNode) => void;
     updateNode: (id: string, data: Partial<LifeMapNode['data']>) => void;
     deleteNode: (id: string) => void;
     setNodes: (nodes: LifeMapNode[]) => void;
     setEdges: (edges: Edge[]) => void;
-    setFocusedProject: (id: string | null) => void;
+    setFocusedProject: (id: string | null, taskId?: string) => void;
 
     // Drawer State
     selectedExecutionNodeId: string | null;
@@ -125,6 +127,7 @@ export interface LifeMapState {
     loadFromDB: () => Promise<void>;
     updateTask: (taskId: string, patch: Partial<LifeMapTask>) => void;
     moveTask: (taskId: string, milestoneId: string) => void;
+    reorderToday: (taskIds: string[]) => void;
     refreshFromDB: () => Promise<void>;
 
     // Resource actions

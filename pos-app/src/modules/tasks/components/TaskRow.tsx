@@ -1,10 +1,11 @@
 import { FC, useRef } from 'react';
-import { ArrowRightCircle, CalendarClock, CalendarPlus, CheckCircle2, Circle, Flag, FolderInput, Map as MapIcon, MoreHorizontal, Sparkles, Sun, SunDim, Trash2 } from 'lucide-react';
+import { ArrowRightCircle, CalendarClock, CheckCircle2, Circle, Flag, FolderInput, Map as MapIcon, MoreHorizontal, Sparkles, Sun, SunDim, Trash2 } from 'lucide-react';
 import {
     DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { addDays, dueLabel, isDone, TaskItem } from '../taskSelectors';
+import { dueLabel, isDone, TaskItem } from '../taskSelectors';
 import { useTaskActions } from '../useTasks';
+import { DueMenuItems, PriorityMenuItems } from './TaskMenuItems';
 
 const TONE: Record<ReturnType<typeof dueLabel>['tone'], string> = {
     overdue: 'text-rose-300 bg-rose-400/10',
@@ -83,22 +84,13 @@ export const TaskRow: FC<Props> = ({ item, today, variant = 'list', showPath = f
                     <DropdownMenuSub>
                         <DropdownMenuSubTrigger><CalendarClock size={14} /> Due date</DropdownMenuSubTrigger>
                         <DropdownMenuSubContent>
-                            <DropdownMenuItem onClick={() => a.setDue(task, today)}>Today</DropdownMenuItem>
-                            <DropdownMenuItem onClick={() => a.setDue(task, addDays(today, 1))}>Tomorrow</DropdownMenuItem>
-                            <DropdownMenuItem onClick={() => a.setDue(task, addDays(today, 7))}>In a week</DropdownMenuItem>
-                            <DropdownMenuItem onClick={() => { dateInput.current?.showPicker?.(); dateInput.current?.focus(); }}>
-                                <CalendarPlus size={14} /> Pick a date…
-                            </DropdownMenuItem>
-                            {task.dueOn && <DropdownMenuItem onClick={() => a.setDue(task, undefined)}>Clear due date</DropdownMenuItem>}
+                            <DueMenuItems task={task} today={today} onPickDate={() => { dateInput.current?.showPicker?.(); dateInput.current?.focus(); }} />
                         </DropdownMenuSubContent>
                     </DropdownMenuSub>
                     <DropdownMenuSub>
                         <DropdownMenuSubTrigger><Flag size={14} /> Priority</DropdownMenuSubTrigger>
                         <DropdownMenuSubContent>
-                            {(['high', 'medium', 'low'] as const).map(p => (
-                                <DropdownMenuItem key={p} onClick={() => a.setPriority(task, p)} className="capitalize">{p}{task.priority === p ? ' ✓' : ''}</DropdownMenuItem>
-                            ))}
-                            {task.priority && <DropdownMenuItem onClick={() => a.setPriority(task, undefined)}>None</DropdownMenuItem>}
+                            <PriorityMenuItems task={task} />
                         </DropdownMenuSubContent>
                     </DropdownMenuSub>
                     {onMove && <DropdownMenuItem onClick={() => onMove(item)}><FolderInput size={14} /> Move to…</DropdownMenuItem>}
