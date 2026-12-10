@@ -16,19 +16,15 @@ const COLUMNS: { id: JobStatus; title: string }[] = [
 
 import { useNavigate } from 'react-router-dom';
 import { JobSort, sortJobs } from '../sortJobs';
-import { isQueued } from './DocsBadge';
 
-export const JobBoard = ({ searchQuery = '', sortBy = 'newest', queuedOnly = false }: { searchQuery?: string; sortBy?: JobSort; queuedOnly?: boolean }) => {
-    const { jobs, updateJobStatus } = useJobTrackerStore();
+// jobs: already searched and filtered on the page; the board groups them by status.
+export const JobBoard = ({ jobs: visible, sortBy = 'newest' }: { jobs: Job[]; sortBy?: JobSort }) => {
+    const { updateJobStatus } = useJobTrackerStore();
     const [activeJob, setActiveJob] = useState<Job | null>(null);
     const navigate = useNavigate();
 
 
-    const filteredJobs = sortJobs(jobs, sortBy).filter(job =>
-        (!queuedOnly || isQueued(job.docs_status)) &&
-        (job.company.toLowerCase().includes(searchQuery.toLowerCase()) ||
-            job.role.toLowerCase().includes(searchQuery.toLowerCase()))
-    );
+    const filteredJobs = sortJobs(visible, sortBy);
 
     const sensors = useSensors(
         useSensor(PointerSensor, {
