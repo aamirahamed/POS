@@ -60,7 +60,9 @@ export const ContactCard = ({ contact, onChanged }: ContactCardProps) => {
     const setStatus = (s: Contact['status'], nextActionOn: string | null = null) => run(() => updateContact(contact.id, { status: s, next_action_on: nextActionOn }));
     const awaitingConnection = contact.status === 'confirmed' || contact.status === 'connect_sent';
     const searchUrl = `https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(contact.name + (contact.title ? ` ${contact.title.split(',').pop()?.trim() ?? ''}` : ''))}`;
-    const draftReady = draft && (draft.channel === 'email' || !['suggested', 'confirmed', 'connect_sent'].includes(contact.status));
+    // A LinkedIn message normally goes after they accept the connection request. He may already be
+    // connected or send it another way, so Mark sent stays available with a note instead of locking.
+    const beforeConnection = draft?.channel === 'linkedin_message' && awaitingConnection;
     const mailto = draft?.channel === 'email' && contact.email
         ? `mailto:${contact.email}?subject=${encodeURIComponent(draft.subject ?? '')}&body=${encodeURIComponent(text)}`
         : null;
@@ -145,7 +147,7 @@ export const ContactCard = ({ contact, onChanged }: ContactCardProps) => {
                             {draft.channel === 'email' ? <Mail className="h-3 w-3" /> : <Linkedin className="h-3 w-3" />}
                             {PURPOSE_LABEL[draft.purpose]} · {draft.channel === 'email' ? `email to ${contact.email}` : 'LinkedIn message'}
                         </span>
-                        {!draftReady && <span className="normal-case tracking-normal">Send once they accept</span>}
+                        {beforeConnection && <span className="normal-case tracking-normal">Send once they accept</span>}
                     </div>
                     {draft.subject && (
                         <div className="flex items-center gap-2 text-sm">
@@ -162,9 +164,10 @@ export const ContactCard = ({ contact, onChanged }: ContactCardProps) => {
                             {copied === 'body' ? <Check className="h-3.5 w-3.5 text-emerald-300" /> : <Copy className="h-3.5 w-3.5" />} Copy
                         </Button>
                         {mailto && <Button size="sm" variant="outline" asChild className="gap-1.5"><a href={mailto}><Mail className="h-3.5 w-3.5" /> Open in email</a></Button>}
-                        <Button size="sm" onClick={() => run(async () => { await saveEdit(); await markMessageSent(draft, contact); })} disabled={busy || !draftReady} className="gap-1.5">
+                        <Button size="sm" onClick={() => run(async () => { await saveEdit(); await markMessageSent(draft, contact); })} disabled={busy || !text.trim()} className="gap-1.5">
                             <Send className="h-3.5 w-3.5" /> Mark sent
                         </Button>
+                        {beforeConnection && <span className="text-xs text-muted-foreground">Usually sent once they accept your connection request. Already connected? Mark it sent.</span>}
                         {text !== draft.draft && <span className="text-xs text-muted-foreground">Your edit is kept</span>}
                     </div>
                 </div>
