@@ -18,6 +18,8 @@ import { Job } from '../types';
 import { QueueItem, loadContacts, loadQueue, requestQueue } from '../outreach';
 import { guessJobBasics, jobUrlKey, normaliseJobUrl, sourceFromUrl } from '../addJobUtils';
 import { DocsPanel } from './DocsPanel';
+import { InsightCard, ScoreRing } from './JobVisuals';
+import { FIELD, GLASS_CARD, LABEL, PRIMARY, SECONDARY, SUCCESS } from '../jobStyles';
 import { PeoplePanel } from './PeoplePanel';
 
 // "Add a job": paste the ad and its link, press Create plan, and follow the
@@ -39,14 +41,6 @@ const STEPS: { id: Step; label: string; icon: typeof Briefcase }[] = [
     { id: 'people', label: 'People', icon: Users },
 ];
 
-// ---------- shared styling ----------
-
-const GLASS_CARD = 'rounded-2xl border border-white/[0.12] bg-white/[0.06] backdrop-blur-xl shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)]';
-const FIELD = 'rounded-xl border-white/15 bg-white/[0.07] text-[15px] text-white placeholder:text-slate-400 transition-all hover:border-white/25 focus-visible:border-indigo-400/60 focus-visible:ring-4 focus-visible:ring-indigo-500/15 focus-visible:ring-offset-0';
-const LABEL = 'text-xs font-semibold uppercase tracking-[0.1em] text-slate-200';
-const PRIMARY = 'h-11 rounded-full px-6 gap-2 bg-gradient-to-r from-indigo-500 via-indigo-500 to-sky-500 text-white font-medium shadow-lg shadow-indigo-500/25 hover:shadow-indigo-500/40 hover:brightness-110 hover:-translate-y-px transition-all disabled:opacity-40 disabled:shadow-none disabled:translate-y-0';
-const SECONDARY = 'h-10 rounded-full px-5 gap-1.5 border border-white/15 bg-white/[0.08] text-white hover:bg-white/[0.08] hover:text-white';
-
 interface AddJobDialogProps {
     open: boolean;
     onOpenChange: (open: boolean) => void;
@@ -59,47 +53,6 @@ const StepBadge = ({ state, index, active }: { state: StepState; index: number; 
     if (state === 'needs_you') return <span className={cn(base, 'bg-violet-400/20 text-violet-200 ring-1 ring-violet-400/50 shadow-[0_0_12px_rgba(167,139,250,0.5)]')}>!</span>;
     if (state === 'failed') return <span className={cn(base, 'bg-red-400/15 text-red-300 ring-1 ring-red-400/30')}><OctagonX className="h-3.5 w-3.5" /></span>;
     return <span className={cn(base, active ? 'bg-indigo-400/20 text-indigo-100 ring-1 ring-indigo-400/40' : 'bg-white/10 text-slate-200 ring-1 ring-white/20')}>{index + 1}</span>;
-};
-
-/** Circular fit score, coloured by how strong the match is. */
-const ScoreRing = ({ score }: { score: number | null | undefined }) => {
-    const value = score != null ? Number(score) : null;
-    const pct = value != null ? Math.max(0, Math.min(1, value / 5)) : 0;
-    const r = 34;
-    const c = 2 * Math.PI * r;
-    const tone = value == null ? '#52525b' : value >= 4 ? '#34d399' : value >= 3 ? '#fbbf24' : '#f87171';
-    return (
-        <div className="relative h-24 w-24 shrink-0">
-            <svg viewBox="0 0 80 80" className="h-full w-full -rotate-90">
-                <circle cx="40" cy="40" r={r} fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="6" />
-                <circle cx="40" cy="40" r={r} fill="none" stroke={tone} strokeWidth="6" strokeLinecap="round"
-                    strokeDasharray={c} strokeDashoffset={c * (1 - pct)} style={{ transition: 'stroke-dashoffset 900ms ease-out', filter: `drop-shadow(0 0 6px ${tone}80)` }} />
-            </svg>
-            <div className="absolute inset-0 flex flex-col items-center justify-center">
-                <span className="text-2xl font-semibold text-white leading-none">{value != null ? value.toFixed(1) : '–'}</span>
-                <span className="text-[11px] uppercase tracking-wider text-slate-300 mt-1">of 5</span>
-            </div>
-        </div>
-    );
-};
-
-const InsightCard = ({ title, items, tone, icon: Icon }: { title: string; items?: string[]; tone: 'emerald' | 'amber' | 'red'; icon: typeof CheckCircle2 }) => {
-    if (!items || items.length === 0) return null;
-    const styles = {
-        emerald: 'border-emerald-400/25 bg-emerald-400/[0.08] text-emerald-300',
-        amber: 'border-amber-400/25 bg-amber-400/[0.08] text-amber-300',
-        red: 'border-red-400/20 bg-red-400/[0.06] text-red-300',
-    }[tone];
-    return (
-        <div className={cn('rounded-2xl border p-4 space-y-2.5', styles)}>
-            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.1em]"><Icon className="h-3.5 w-3.5" /> {title}</div>
-            <ul className="space-y-2">
-                {items.slice(0, 4).map(i => (
-                    <li key={i} className="flex gap-2 text-sm leading-snug text-slate-100"><span className="mt-[7px] h-1 w-1 shrink-0 rounded-full bg-current opacity-70" /><span>{i}</span></li>
-                ))}
-            </ul>
-        </div>
-    );
 };
 
 /** The three things Claude does, as a vertical timeline. */
@@ -545,7 +498,7 @@ export const AddJobDialog = ({ open, onOpenChange }: AddJobDialogProps) => {
                                         <Button
                                             onClick={() => run(async () => { await updateJobStatus(job.id, 'applied'); await refresh(job.id); })}
                                             disabled={busy}
-                                            className="h-11 gap-2 rounded-full bg-gradient-to-r from-emerald-500 to-teal-500 px-6 font-medium text-white shadow-lg shadow-emerald-500/25 transition-all hover:-translate-y-px hover:brightness-110"
+                                            className={SUCCESS}
                                         >
                                             {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />} Mark as applied
                                         </Button>

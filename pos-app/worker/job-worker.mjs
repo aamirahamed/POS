@@ -218,7 +218,7 @@ const notifyQueueItem = async (item, result) => {
     if (item.kind === 'create_plan') {
         const score = job?.fit_score != null ? ` Fit ${Number(job.fit_score).toFixed(1)}/5.` : '';
         if (job?.docs_status === 'waiting_on_you' && job.docs_plan) {
-            await notify({ title: 'CV plan ready to approve', subject: `${subject}.${score}`, jobId: item.job_id, urgent: true, tag: 'memo' });
+            await notify({ title: 'CV plan ready to approve', subject: `${subject}.${score}`, jobId: item.job_id, tab: 'application', urgent: true, tag: 'memo' });
         } else {
             await notify({ title: 'Evaluation done', subject: `${subject}.${score} ${/FAIL|SKIP/i.test(job?.fit_verdict ?? '') ? 'Claude suggests skipping it.' : 'Open it to see the result.'}`, jobId: item.job_id, tag: 'bar_chart' });
         }
@@ -230,7 +230,7 @@ const notifyQueueItem = async (item, result) => {
             const { data } = await supabase.from('job_contacts').select('name').eq('id', item.contact_id).maybeSingle();
             who = data?.name ? ` for ${data.name}` : '';
         }
-        await notify({ title: `${item.kind === 'draft_followup' ? 'Follow-up' : 'Message'} draft ready${who}`, subject: company ? `${company}: copy it from their card and send it.` : 'Copy it from their card and send it.', jobId: item.job_id, tag: 'speech_balloon' });
+        await notify({ title: `${item.kind === 'draft_followup' ? 'Follow-up' : 'Message'} draft ready${who}`, subject: company ? `${company}: copy it from their card and send it.` : 'Copy it from their card and send it.', jobId: item.job_id, tab: 'people', tag: 'speech_balloon' });
     }
 };
 
@@ -266,11 +266,11 @@ const runDocsJob = async job => {
     const subject = jobLabel(job);
     if (data.docs_status !== job.docs_status || data.docs_updated_at !== job.docs_updated_at) {
         if (data.docs_status === 'waiting_on_you') {
-            await notify({ title: data.docs_plan ? 'CV plan ready to approve' : 'Claude needs you', subject, jobId: job.id, urgent: true, tag: 'memo' });
+            await notify({ title: data.docs_plan ? 'CV plan ready to approve' : 'Claude needs you', subject, jobId: job.id, tab: 'application', urgent: true, tag: 'memo' });
         } else if (data.docs_status === 'ready') {
-            await notify({ title: 'CV and cover letter built', subject: `${subject}. Check them, then apply.`, jobId: job.id, tag: 'white_check_mark' });
+            await notify({ title: 'CV and cover letter built', subject: `${subject}. Check them, then apply.`, jobId: job.id, tab: 'application', tag: 'white_check_mark' });
         } else if (data.docs_status === 'failed') {
-            await notify({ title: 'CV build stopped', subject, detail: data.docs_message, jobId: job.id, urgent: true, tag: 'warning' });
+            await notify({ title: 'CV build stopped', subject, detail: data.docs_message, jobId: job.id, tab: 'application', urgent: true, tag: 'warning' });
         }
         return;
     }

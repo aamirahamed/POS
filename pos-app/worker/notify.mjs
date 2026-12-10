@@ -35,10 +35,10 @@ export const makeNotifier = (settings, log) => {
      * title: short headline ("CV plan ready to approve")
      * subject: "Product Owner at AGL Energy"
      * detail: optional extra line for the Mac only (may hold local details)
-     * jobId: opens /jobs/<id> on click; urgent: louder on the phone
+     * jobId: opens /jobs/<id> on click (tab: that tab of the job page); urgent: louder on the phone
      */
-    return async ({ title, subject, detail, jobId, urgent = false, tag = 'briefcase' }) => {
-        const url = jobId ? `${appUrl}/jobs/${jobId}` : `${appUrl}/jobs`;
+    return async ({ title, subject, detail, jobId, tab, urgent = false, tag = 'briefcase' }) => {
+        const url = jobId ? `${appUrl}/jobs/${jobId}${tab ? `?tab=${tab}` : ''}` : `${appUrl}/jobs`;
         const sent = [];
 
         if (mac) {

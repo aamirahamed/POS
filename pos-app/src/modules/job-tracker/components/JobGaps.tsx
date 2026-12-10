@@ -13,7 +13,7 @@ interface GapRow {
 const RANK: Record<SkillImportance, number> = { critical: 0, high: 1, meaningful: 2, nice: 3 };
 
 // The skill-ledger terms this role asked for, recorded when its application was tailored.
-export const JobGaps = ({ jobId }: { jobId: string }) => {
+export const JobGaps = ({ jobId, className }: { jobId: string; className?: string }) => {
     const [rows, setRows] = useState<GapRow[]>([]);
 
     useEffect(() => {
@@ -32,7 +32,7 @@ export const JobGaps = ({ jobId }: { jobId: string }) => {
     const sorted = [...rows].sort((a, b) => RANK[a.importance] - RANK[b.importance]);
 
     return (
-        <div className="rounded-2xl border border-white/5 bg-surface-elevated p-5 space-y-3">
+        <div className={className ?? 'rounded-2xl border border-white/5 bg-surface-elevated p-5 space-y-3'}>
             <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
                     <Puzzle className="h-4 w-4 text-amber-400" /> Gaps in this role
