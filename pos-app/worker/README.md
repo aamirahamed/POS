@@ -40,4 +40,6 @@ cover letter built, a message draft ready, or a run that stopped.
 - Logs: `~/Library/Logs/pos-worker/worker.log`, plus one JSON file per Claude run.
 - A run that ends without reporting back is retried once, then marked failed with its log path,
   so nothing loops.
+- Restarting or reinstalling the worker stops its current run; on start-up it puts any half-done
+  item back in the queue (an interrupted CV build goes back to you for approval).
 - The Mac must be awake and logged in. Work queued while it sleeps starts when it wakes.

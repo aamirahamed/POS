@@ -125,6 +125,8 @@ const TIMEOUT_MIN = { create_plan: 45, evaluate: 30, find_people: 20, gambit_com
 
 // ---------- running Claude ----------
 
+let currentChild = null;
+
 const runClaude = (name, prompt, timeoutMin) => new Promise(resolve => {
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     const logFile = join(LOG_DIR, `${stamp}-${name}.json`);
@@ -139,6 +141,7 @@ const runClaude = (name, prompt, timeoutMin) => new Promise(resolve => {
     mkdirSync(SCRATCH, { recursive: true });
     log(`start ${name} (log ${logFile})`);
     const child = spawn(claudeBin(), args, { cwd: PORTFOLIO, env: { ...process.env, PATH: `/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin`, TMPDIR: SCRATCH, CAREER_OPS_DATA_DIR: join(HOME, 'career-ops-data') }, stdio: ['ignore', 'pipe', 'pipe'] });
+    currentChild = child;
     let out = '';
     let err = '';
     child.stdout.on('data', d => { out += d; });
@@ -146,6 +149,7 @@ const runClaude = (name, prompt, timeoutMin) => new Promise(resolve => {
     const timer = setTimeout(() => { log(`timeout ${name} after ${timeoutMin} min`); child.kill('SIGTERM'); }, timeoutMin * 60_000);
     child.on('error', e => log(`could not start claude: ${e.message}`));
     child.on('close', code => {
+        currentChild = null;
         clearTimeout(timer);
         writeFileSync(logFile, out + (err ? `\n\n--- stderr ---\n${err}` : ''));
         let summary = '';
@@ -295,12 +299,53 @@ const tick = async () => {
     return false;
 };
 
+// Only one worker runs, so at start-up nothing can still be in progress. Anything
+// marked so was cut off by a restart or a crash: put it back in the queue (the
+// attempts guard still stops a run that keeps dying from looping).
+const recoverOrphans = async () => {
+    const { data: items } = await supabase.from('job_queue').select('id, kind, attempts')
+        .eq('user_id', USER_ID).eq('status', 'in_progress');
+    for (const item of items ?? []) {
+        const done = (item.attempts ?? 0) >= MAX_ATTEMPTS;
+        await supabase.from('job_queue').update({
+            status: done ? 'failed' : 'requested',
+            message: done ? 'The worker stopped during this run more than once. Press the button again to retry.' : null,
+            updated_at: new Date().toISOString(),
+        }).eq('id', item.id).eq('status', 'in_progress');
+        log(`recovered ${item.kind} ${item.id} -> ${done ? 'failed' : 'requeued'}`);
+    }
+    const { data: jobs } = await supabase.from('jobs').select('id, docs_plan, docs_review_first')
+        .eq('user_id', USER_ID).eq('docs_status', 'in_progress');
+    for (const job of jobs ?? []) {
+        // With a saved plan we can't tell a build from a revision, so hand the plan back
+        // for approval (safe either way); without one, ask for the plan again.
+        const status = job.docs_plan ? 'waiting_on_you' : 'requested';
+        await supabase.from('jobs').update({
+            docs_status: status,
+            docs_message: job.docs_plan ? 'The worker was interrupted. Approve the plan again to build it, or ask for changes.' : null,
+            docs_updated_at: new Date().toISOString(),
+        }).eq('id', job.id).eq('docs_status', 'in_progress');
+        log(`recovered docs ${job.id} -> ${status}`);
+    }
+};
+
+// launchd sends SIGTERM on stop or reinstall: stop the Claude run with us, so it
+// doesn't carry on unwatched. recoverOrphans() requeues its item on the next start.
+for (const signal of ['SIGTERM', 'SIGINT']) {
+    process.on(signal, () => {
+        log(`stopping (${signal})`);
+        if (currentChild) currentChild.kill('SIGTERM');
+        setTimeout(() => process.exit(0), 1500);
+    });
+}
+
 const main = async () => {
     if (TEST_NOTIFY) {
         await notify({ title: 'Notifications are working', subject: 'POS will tell you here when it needs you.', tag: 'tada' });
         return;
     }
     log(`worker up (poll ${POLL_MS / 1000}s, claude ${claudeBin()})`);
+    try { await recoverOrphans(); } catch (e) { log(`recovery error: ${e instanceof Error ? e.message : String(e)}`); }
     for (;;) {
         let worked = false;
         try {
