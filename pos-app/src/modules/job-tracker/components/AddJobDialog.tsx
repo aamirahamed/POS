@@ -3,13 +3,14 @@ import { useNavigate } from 'react-router-dom';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
-    AlertTriangle, ArrowRight, Briefcase, Building2, CheckCircle2, Clock, ExternalLink, FileText, Gauge, Link2, Loader2,
+    AlertTriangle, ArrowRight, Briefcase, Building2, CheckCircle2, Clock, ExternalLink, FileText, Gauge, Link2, Loader2, PartyPopper, Send, Undo2,
     OctagonX, Rocket, Sparkles, Users, Wand2, X,
 } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
+import { format } from 'date-fns';
 import { cn } from '@/lib/utils';
 import { supabase } from '@/lib/supabase';
 import { useJobTrackerStore } from '@/store/useJobTrackerStore';
@@ -121,6 +122,7 @@ const Timeline = ({ items }: { items: { label: string; detail: string; state: St
 
 export const AddJobDialog = ({ open, onOpenChange }: AddJobDialogProps) => {
     const navigate = useNavigate();
+    const updateJobStatus = useJobTrackerStore(s => s.updateJobStatus);
     const [step, setStep] = useState<Step>('details');
     const [form, setForm] = useState(EMPTY_FORM);
     const [touched, setTouched] = useState({ company: false, role: false });
@@ -522,11 +524,49 @@ export const AddJobDialog = ({ open, onOpenChange }: AddJobDialogProps) => {
                                 )
                         )}
 
-                        {/* 4. People */}
+                        {/* 4. People, and the last thing to do: apply */}
                         {step === 'people' && job && (
-                            job.company_id
-                                ? <PeoplePanel companyId={job.company_id} jobId={job.id} companyName={job.company} className={glassPanel} />
-                                : <div className={cn(GLASS_CARD, 'flex items-center gap-2 p-5 text-sm text-slate-300')}><Users className="h-4 w-4" /> People appear once the job is linked to a company.</div>
+                            <>
+                                {job.company_id
+                                    ? <PeoplePanel companyId={job.company_id} jobId={job.id} companyName={job.company} className={glassPanel} />
+                                    : <div className={cn(GLASS_CARD, 'flex items-center gap-2 p-5 text-sm text-slate-300')}><Users className="h-4 w-4" /> People appear once the job is linked to a company.</div>}
+
+                                {job.status === 'wishlist' ? (
+                                    <div className="flex flex-col gap-4 rounded-2xl border border-emerald-400/25 bg-gradient-to-br from-emerald-400/[0.12] via-emerald-400/[0.04] to-transparent p-5 sm:flex-row sm:items-center">
+                                        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-400/15 ring-1 ring-emerald-300/30"><Send className="h-5 w-5 text-emerald-200" /></span>
+                                        <div className="flex-1">
+                                            <div className="text-[15px] font-medium text-white">Sent your application?</div>
+                                            <div className="text-sm text-slate-300">
+                                                {job.docs_status === 'ready'
+                                                    ? 'Mark it as applied. It moves to Applied and the follow-up clock starts.'
+                                                    : 'Your CV and cover letter aren\'t built yet. Mark it once you\'ve applied.'}
+                                            </div>
+                                        </div>
+                                        <Button
+                                            onClick={() => run(async () => { await updateJobStatus(job.id, 'applied'); await refresh(job.id); })}
+                                            disabled={busy}
+                                            className="h-11 gap-2 rounded-full bg-gradient-to-r from-emerald-500 to-teal-500 px-6 font-medium text-white shadow-lg shadow-emerald-500/25 transition-all hover:-translate-y-px hover:brightness-110"
+                                        >
+                                            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />} Mark as applied
+                                        </Button>
+                                    </div>
+                                ) : job.status === 'applied' ? (
+                                    <div className="flex items-center gap-4 rounded-2xl border border-emerald-400/25 bg-emerald-400/[0.08] p-5">
+                                        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-400/20 ring-1 ring-emerald-300/40"><PartyPopper className="h-5 w-5 text-emerald-200" /></span>
+                                        <div className="flex-1">
+                                            <div className="text-[15px] font-medium text-white">Applied{job.applied_at ? ` on ${format(new Date(job.applied_at), 'd MMM')}` : ''}</div>
+                                            <div className="text-sm text-slate-300">Good luck. It's in your Applied column now.</div>
+                                        </div>
+                                        <Button
+                                            variant="ghost" disabled={busy}
+                                            onClick={() => run(async () => { await updateJobStatus(job.id, 'wishlist'); await refresh(job.id); })}
+                                            className="rounded-full gap-1.5 text-slate-300 hover:bg-white/[0.07] hover:text-white"
+                                        >
+                                            <Undo2 className="h-4 w-4" /> Undo
+                                        </Button>
+                                    </div>
+                                ) : null}
+                            </>
                         )}
 
                         {error && (
