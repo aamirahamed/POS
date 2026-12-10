@@ -34,7 +34,8 @@ import {
   listProjectBriefs,
   renderBrief
 } from './briefService.js';
-import { upsertJobs, listJobs, getJob, listDocRequests, updateDocRequest } from './jobsService.js';
+import { upsertJobs, listJobs, getJob, listDocRequests, updateDocRequest, markJobsUnavailable, saveDocsPlan } from './jobsService.js';
+import { listJobQueue, updateJobQueueItem, upsertContacts, listContacts, addMessageDrafts, upsertTargetCompanies, listConnectionsAt } from './outreachService.js';
 import { recordSkillGaps, listSkillLedger, updateSkill, mergeSkills } from './skillsService.js';
 import dotenv from 'dotenv';
 import path from 'path';
@@ -500,10 +501,150 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         inputSchema: {
           type: "object",
           properties: {
-            status: { type: "string", description: "wishlist, applied, interviewing, offer, rejected or archived" },
+            status: { type: "string", description: "wishlist, applied, interviewing, offer, rejected, archived or unavailable" },
             source: { type: "string" },
             limit: { type: "number", description: "Default 200, max 500" }
           }
+        }
+      },
+      {
+        name: "save_docs_plan",
+        description: "Saves the CV and cover letter plan (markdown) on a job for Aamir to approve in POS, and sets the document request to waiting_on_you (opening one if needed). When he approves, the job shows up in list_doc_requests with docs_status 'approved' and the build can start; if he asks for changes it comes back as 'requested' with his note in docs_note. No em dashes.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            id: { type: "string", description: "Job id" },
+            plan: { type: "string", description: "The plan in markdown: angle, base CV, bullet changes drafted in full, page 1 summary, the four 'Why I'm suited' lines and the four rows, gaps, exclusions" },
+            message: { type: "string", description: "One line shown in POS" }
+          },
+          required: ["id", "plan"]
+        }
+      },
+      {
+        name: "list_job_queue",
+        description: "Lists work Aamir queued from the Job Tracker, oldest first: create_plan (evaluation + people + CV plan for a job), evaluate, find_people (research who to contact for a job), draft_intro (draft first messages to confirmed people), draft_followup, and gambit_company (outreach to a target company with no open role). Includes the job or company. Set include_active to also return items in progress or waiting on him.",
+        inputSchema: { type: "object", properties: { include_active: { type: "boolean" } } }
+      },
+      {
+        name: "update_job_queue_item",
+        description: "Reports progress on a queued outreach item so POS shows it: in_progress, waiting_on_you (a question for Aamir in Claude Code), ready (done; say what was added) or failed. message is one or two sentences shown in POS.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            id: { type: "string" },
+            status: { type: "string", description: "in_progress, waiting_on_you, ready or failed" },
+            message: { type: "string" }
+          },
+          required: ["id", "status"]
+        }
+      },
+      {
+        name: "upsert_contacts",
+        description: "Adds people to contact about a job or target company. New people go in as 'suggested' for Aamir to confirm in POS; existing people (matched by LinkedIn URL, or name at the company) only get missing details filled, and their status is never changed. Use public sources only, give evidence_url for each, and never guess an email address.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            contacts: {
+              type: "array",
+              description: "Up to 50 people.",
+              items: {
+                type: "object",
+                properties: {
+                  name: { type: "string" },
+                  job_id: { type: "string", description: "The job this person is for; the company is taken from it" },
+                  company: { type: "string", description: "Needed when there is no job_id (target-company outreach)" },
+                  title: { type: "string" },
+                  kind: { type: "string", description: "hiring_manager, recruiter, peer or mutual (someone Aamir already knows)" },
+                  linkedin_url: { type: "string" },
+                  email: { type: "string", description: "Only if published, e.g. in the ad" },
+                  source: { type: "string", description: "claude_research (default), linkedin_connection or manual" },
+                  evidence_url: { type: "string", description: "The page that shows this person holds this role" },
+                  why: { type: "string", description: "One line: why this person, e.g. 'Head of Product, the role reports to them'" }
+                },
+                required: ["name"]
+              }
+            }
+          },
+          required: ["contacts"]
+        }
+      },
+      {
+        name: "list_contacts",
+        description: "Lists people for a job or company with their status (suggested, confirmed, connect_sent, connected, messaged, replied, no_reply, dismissed) and their message drafts. Filter by job_id, company and/or status (comma-separated).",
+        inputSchema: {
+          type: "object",
+          properties: {
+            job_id: { type: "string" },
+            company: { type: "string" },
+            status: { type: "string" }
+          }
+        }
+      },
+      {
+        name: "add_message_drafts",
+        description: "Saves drafted messages on people for Aamir to copy and send himself. LinkedIn connection requests go without a note, so a linkedin_message is the message sent after the request is accepted. Use email only when the person's address is public. An unsent draft for the same purpose and channel is replaced; a sent message is never touched. Drafts must not contain em dashes.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            drafts: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: {
+                  contact_id: { type: "string" },
+                  channel: { type: "string", description: "linkedin_message or email" },
+                  purpose: { type: "string", description: "intro, follow_up_1 or follow_up_2" },
+                  subject: { type: "string", description: "Emails only" },
+                  draft: { type: "string" }
+                },
+                required: ["contact_id", "draft"]
+              }
+            }
+          },
+          required: ["drafts"]
+        }
+      },
+      {
+        name: "upsert_target_companies",
+        description: "Adds or updates companies on Aamir's target list for outreach without an open role (the Targets tab). Matched by normalised name; only the fields given are changed.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            companies: {
+              type: "array",
+              description: "Up to 200 companies.",
+              items: {
+                type: "object",
+                properties: {
+                  name: { type: "string" },
+                  aliases: { type: "array", items: { type: "string" }, description: "Other names, e.g. a parent brand, for matching LinkedIn connections" },
+                  careers_url: { type: "string" },
+                  target_rank: { type: "number", description: "1 = highest priority" },
+                  notes: { type: "string", description: "Why this company fits" }
+                },
+                required: ["name"]
+              }
+            }
+          },
+          required: ["companies"]
+        }
+      },
+      {
+        name: "list_connections_at",
+        description: "Lists Aamir's LinkedIn connections (from his own LinkedIn export) who work at a company, matched by name and the company's aliases.",
+        inputSchema: { type: "object", properties: { company: { type: "string" } }, required: ["company"] }
+      },
+      {
+        name: "mark_jobs_unavailable",
+        description: "Marks Job Tracker roles whose postings have closed as 'unavailable', which hides them from the board without deleting them. Only roles in 'wishlist' change; applied, interviewing and other roles are skipped. Pass restore: true to move unavailable roles back to wishlist.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            ids: { type: "array", items: { type: "string" }, description: "Job ids from list_jobs, up to 500" },
+            restore: { type: "boolean", description: "true moves unavailable roles back to wishlist" },
+            reason: { type: "string", description: "Short note for the activity log, e.g. 'posting expired'" }
+          },
+          required: ["ids"]
         }
       },
       {
@@ -921,6 +1062,52 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     if (name === "list_jobs") {
       const a = (args ?? {}) as any;
       const res = await listJobs({ status: a.status ? String(a.status) : undefined, source: a.source ? String(a.source) : undefined, limit: a.limit });
+      return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
+    }
+
+    if (name === "save_docs_plan") {
+      const res = await saveDocsPlan((args ?? {}) as any);
+      return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
+    }
+
+    if (name === "list_job_queue") {
+      const res = await listJobQueue({ includeActive: Boolean((args as any)?.include_active) });
+      return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
+    }
+
+    if (name === "update_job_queue_item") {
+      const res = await updateJobQueueItem((args ?? {}) as any);
+      return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
+    }
+
+    if (name === "upsert_contacts") {
+      const res = await upsertContacts((args as any)?.contacts);
+      return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
+    }
+
+    if (name === "list_contacts") {
+      const a = (args ?? {}) as any;
+      const res = await listContacts({ jobId: a.job_id ? String(a.job_id) : undefined, company: a.company ? String(a.company) : undefined, status: a.status ? String(a.status) : undefined });
+      return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
+    }
+
+    if (name === "add_message_drafts") {
+      const res = await addMessageDrafts((args as any)?.drafts);
+      return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
+    }
+
+    if (name === "upsert_target_companies") {
+      const res = await upsertTargetCompanies((args as any)?.companies);
+      return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
+    }
+
+    if (name === "list_connections_at") {
+      const res = await listConnectionsAt(String((args as any)?.company ?? ''));
+      return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
+    }
+
+    if (name === "mark_jobs_unavailable") {
+      const res = await markJobsUnavailable((args ?? {}) as any);
       return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
     }
 

@@ -23,6 +23,7 @@ const STATUS_CONFIG: Record<JobStatus, { label: string; color: string }> = {
     interviewing: { label: 'Interviewing', color: 'bg-amber-900/30 text-amber-300 border-amber-700/30' },
     offer: { label: 'Offer', color: 'bg-emerald-900/30 text-emerald-300 border-emerald-700/30' },
     rejected: { label: 'Rejected', color: 'bg-red-900/30 text-red-300 border-red-700/30' },
+    no_reply: { label: 'No reply', color: 'bg-[#1A1F2B] text-slate-300 border-slate-600/30' },
     archived: { label: 'Archived', color: 'bg-[#1A1F2B] text-slate-400 border-slate-700/30' },
     unavailable: { label: 'Unavailable', color: 'bg-[#1A1F2B] text-slate-500 border-slate-700/30 line-through' },
 };

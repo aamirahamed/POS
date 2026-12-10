@@ -17,6 +17,8 @@ import {
 import { FitBadge } from './components/FitBadge';
 import { DocsPanel } from './components/DocsPanel';
 import { JobGaps } from './components/JobGaps';
+import { PeoplePanel } from './components/PeoplePanel';
+import { PlanPanel } from './components/PlanPanel';
 import { Job, JobActivity, JobStatus } from './types';
 
 const STATUS_OPTIONS: { value: JobStatus; label: string; color: string }[] = [
@@ -25,6 +27,7 @@ const STATUS_OPTIONS: { value: JobStatus; label: string; color: string }[] = [
     { value: 'interviewing', label: 'Interviewing', color: 'bg-amber-900/30 text-amber-300 border-amber-700/30' },
     { value: 'offer', label: 'Offer', color: 'bg-emerald-900/30 text-emerald-300 border-emerald-700/30' },
     { value: 'rejected', label: 'Rejected', color: 'bg-red-900/30 text-red-300 border-red-700/30' },
+    { value: 'no_reply', label: 'No reply', color: 'bg-[#1A1F2B] text-slate-300 border-slate-600/30' },
     { value: 'archived', label: 'Archived', color: 'bg-[#1A1F2B] text-slate-400 border-slate-700/30' },
     { value: 'unavailable', label: 'Unavailable', color: 'bg-[#1A1F2B] text-slate-500 border-slate-700/30 line-through' },
 ];
@@ -234,6 +237,9 @@ export const JobDetailPage = () => {
                             </div>
                         )}
 
+                        {/* People to reach about this role */}
+                        <PeoplePanel companyId={current.company_id} jobId={current.id} companyName={current.company} />
+
                         {/* Section navigation */}
                         {report && report.sections.length > 0 && (
                             <div className="sticky top-0 z-10 -mx-1 px-1 py-2 bg-background/90 backdrop-blur">
@@ -279,6 +285,7 @@ export const JobDetailPage = () => {
 
                     {/* Sidebar */}
                     <aside className="space-y-4 lg:sticky lg:top-4">
+                        <PlanPanel job={current} hasDescription={!!jdText} onJobChange={handleDocsChange} />
                         <DocsPanel job={current} onChange={handleDocsChange} onActivity={handleDocsActivity} />
                         <JobGaps jobId={current.id} />
 

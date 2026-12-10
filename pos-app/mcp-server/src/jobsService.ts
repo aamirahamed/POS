@@ -11,7 +11,7 @@ import { parseReport } from './reportParser.js';
 const WORK_MODES = ['remote', 'hybrid', 'onsite', 'unknown'];
 const EMPLOYMENT_TYPES = ['full-time', 'part-time', 'contract', 'intern', 'unknown'];
 const VERDICTS = ['PASS', 'MARGINAL', 'FAIL', 'SKIP'];
-const STATUSES = ['wishlist', 'applied', 'interviewing', 'offer', 'rejected', 'archived', 'unavailable'];
+const STATUSES = ['wishlist', 'applied', 'interviewing', 'offer', 'rejected', 'archived', 'unavailable', 'no_reply'];
 
 const FIT_FIELDS = ['fit_score', 'fit_verdict', 'archetype', 'fit_notes', 'cv_pick', 'report_path', 'posted_at', 'report_md', 'evaluation'] as const;
 
@@ -169,6 +169,43 @@ export const listJobs = async (opts: { status?: string; source?: string; limit?:
     return (data ?? []).map(j => ({ ...j, status_changed_at: lastChange.get(j.id) ?? null }));
 };
 
+// Closed postings: career-ops' liveness check finds them, POS hides them.
+// Only wishlist roles can be marked unavailable (and only unavailable ones
+// restored), so a role he has applied to or is interviewing for is never touched.
+export const markJobsUnavailable = async (input: { ids?: unknown; restore?: unknown; reason?: unknown }) => {
+    const ids = Array.isArray(input.ids) ? input.ids.map(String).filter(Boolean) : [];
+    if (ids.length === 0) throw new Error('ids must be a non-empty array');
+    if (ids.length > 500) throw new Error('send at most 500 ids per call');
+    const restore = Boolean(input.restore);
+    const [from, to] = restore ? ['unavailable', 'wishlist'] : ['wishlist', 'unavailable'];
+
+    const { data, error } = await supabase
+        .from('jobs')
+        .update({ status: to })
+        .in('id', ids)
+        .eq('user_id', MCP_USER_ID)
+        .eq('status', from)
+        .select('id, company, role');
+    if (error) throw error;
+    const changed = data ?? [];
+
+    if (changed.length) {
+        const reason = str(input.reason);
+        const now = new Date().toISOString();
+        const { error: actErr } = await supabase.from('job_activities').insert(changed.map(j => ({
+            job_id: j.id,
+            user_id: MCP_USER_ID,
+            type: 'status_change',
+            content: `Moved to ${to}${reason ? ` (${reason})` : ''}`,
+            activity_date: now,
+        })));
+        if (actErr) throw actErr;
+    }
+
+    const changedIds = new Set(changed.map(j => j.id));
+    return { changed: changed.length, skipped: ids.filter(id => !changedIds.has(id)), roles: changed };
+};
+
 // Application documents: POS queues a request from the job page, Claude Code
 // builds the CV and brochure cover letter in the portfolio repo and reports back.
 const DOC_STATUSES = ['in_progress', 'waiting_on_you', 'ready', 'failed'];
@@ -183,11 +220,13 @@ export const getJob = async (opts: { id?: string; url?: string }) => {
     return data;
 };
 
+// 'requested' needs a plan (or a revised one, with Aamir's note in docs_note);
+// 'approved' means he approved the saved plan in POS and the build can start.
 export const listDocRequests = async (opts: { includeActive?: boolean } = {}) => {
-    const statuses = opts.includeActive ? ['requested', 'in_progress', 'waiting_on_you'] : ['requested'];
+    const statuses = opts.includeActive ? ['requested', 'approved', 'in_progress', 'waiting_on_you'] : ['requested', 'approved'];
     const { data, error } = await supabase
         .from('jobs')
-        .select('id, url, company, role, status, location, salary_range, fit_score, fit_verdict, archetype, cv_pick, report_path, docs_status, docs_note, docs_review_first, docs_requested_at, docs_message')
+        .select('id, url, company, role, status, location, salary_range, fit_score, fit_verdict, archetype, cv_pick, report_path, docs_status, docs_note, docs_review_first, docs_requested_at, docs_message, docs_plan')
         .eq('user_id', MCP_USER_ID)
         .in('docs_status', statuses)
         .order('docs_requested_at', { ascending: true });
@@ -237,5 +276,34 @@ export const updateDocRequest = async (input: { id?: unknown; status?: unknown; 
             activity_date: now,
         });
     }
+    return data;
+};
+
+// Saves the CV and cover letter plan for Aamir to approve in POS. Also opens a
+// request when there isn't one, so "Create plan" can start the documents.
+export const saveDocsPlan = async (input: { id?: unknown; plan?: unknown; message?: unknown }) => {
+    const id = str(input.id);
+    const plan = str(input.plan);
+    if (!id || !plan) throw new Error('id and plan are required');
+    if (plan.includes('—')) throw new Error('plan contains an em dash; rewrite it with commas or colons');
+    const now = new Date().toISOString();
+    const { data: job, error: readErr } = await supabase.from('jobs').select('id, docs_requested_at').eq('id', id).eq('user_id', MCP_USER_ID).maybeSingle();
+    if (readErr) throw readErr;
+    if (!job) throw new Error('job not found');
+    const { data, error } = await supabase
+        .from('jobs')
+        .update({
+            docs_plan: plan,
+            docs_status: 'waiting_on_you',
+            docs_message: str(input.message) ?? 'Plan ready: approve it here to build the CV and cover letter.',
+            docs_updated_at: now,
+            docs_requested_at: job.docs_requested_at ?? now,
+            docs_review_first: true,
+        })
+        .eq('id', id)
+        .eq('user_id', MCP_USER_ID)
+        .select('id, company, role, docs_status')
+        .single();
+    if (error) throw error;
     return data;
 };

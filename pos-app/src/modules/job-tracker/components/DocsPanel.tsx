@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { formatDistanceToNow } from 'date-fns';
-import { Check, Copy, FileText, Loader2, MessageSquare, RotateCcw, Sparkles, X } from 'lucide-react';
+import { Check, Copy, FileText, Loader2, MessageSquare, RotateCcw, Sparkles, ThumbsUp, X } from 'lucide-react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import { supabase } from '@/lib/supabase';
 import { useJobTrackerStore } from '@/store/useJobTrackerStore';
 import { Button } from '@/components/ui/button';
@@ -9,19 +11,21 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { DocsStatus, Job } from '../types';
 
 // The tailored CV and brochure cover letter are built by Claude Code in the
-// portfolio repo, not here. This panel queues the request and shows what
-// Claude reports back through the MCP server (update_doc_request).
+// portfolio repo, not here. This panel queues the request, shows the plan
+// Claude saves (save_docs_plan) for approval, and shows what it reports back
+// (update_doc_request). The worker on Aamir's Mac picks requests up by itself.
 
-type DocsFields = Pick<Job, 'docs_status' | 'docs_note' | 'docs_review_first' | 'docs_requested_at' | 'docs_updated_at' | 'docs_message' | 'docs_files'>;
+type DocsFields = Pick<Job, 'docs_status' | 'docs_note' | 'docs_review_first' | 'docs_requested_at' | 'docs_updated_at' | 'docs_message' | 'docs_files' | 'docs_plan'>;
 
-const DOCS_COLUMNS = 'docs_status, docs_note, docs_review_first, docs_requested_at, docs_updated_at, docs_message, docs_files';
-const OPEN_STATUSES: DocsStatus[] = ['requested', 'in_progress', 'waiting_on_you'];
+const DOCS_COLUMNS = 'docs_status, docs_note, docs_review_first, docs_requested_at, docs_updated_at, docs_message, docs_files, docs_plan';
+const OPEN_STATUSES: DocsStatus[] = ['requested', 'in_progress', 'waiting_on_you', 'approved'];
 const POLL_MS = 15000;
 
 const STATUS_TEXT: Record<DocsStatus, { label: string; tone: string }> = {
     requested: { label: 'Queued for Claude', tone: 'text-amber-300' },
-    in_progress: { label: 'Claude is building', tone: 'text-blue-300' },
-    waiting_on_you: { label: 'Waiting on you in Claude Code', tone: 'text-violet-300' },
+    in_progress: { label: 'Claude is working', tone: 'text-blue-300' },
+    waiting_on_you: { label: 'Plan ready for you', tone: 'text-violet-300' },
+    approved: { label: 'Approved, building next', tone: 'text-sky-300' },
     ready: { label: 'Ready', tone: 'text-emerald-300' },
     failed: { label: 'Build failed', tone: 'text-red-300' },
 };
@@ -33,9 +37,11 @@ interface DocsPanelProps {
     job: Job;
     onChange: (fields: Partial<DocsFields>) => void;
     onActivity?: (content: string) => void;
+    /** Replaces the card styling (the Add a job dialog uses a glass card). */
+    className?: string;
 }
 
-export const DocsPanel = ({ job, onChange, onActivity }: DocsPanelProps) => {
+export const DocsPanel = ({ job, onChange, onActivity, className }: DocsPanelProps) => {
     const updateJob = useJobTrackerStore(s => s.updateJob);
     const addActivity = useJobTrackerStore(s => s.addActivity);
     const [note, setNote] = useState(job.docs_note ?? '');
@@ -43,6 +49,8 @@ export const DocsPanel = ({ job, onChange, onActivity }: DocsPanelProps) => {
     const [saving, setSaving] = useState(false);
     const [copied, setCopied] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
+    const [feedback, setFeedback] = useState('');
+    const [showFeedback, setShowFeedback] = useState(false);
 
     const status = job.docs_status ?? null;
     const open = status !== null && OPEN_STATUSES.includes(status);
@@ -90,6 +98,15 @@ export const DocsPanel = ({ job, onChange, onActivity }: DocsPanelProps) => {
         }, 'Requested CV and cover letter');
     };
 
+    const approve = () => save({ docs_status: 'approved', docs_updated_at: new Date().toISOString(), docs_message: null }, 'Approved the CV and cover letter plan');
+
+    const requestChanges = async () => {
+        if (!feedback.trim()) return;
+        await save({ docs_status: 'requested', docs_note: feedback.trim(), docs_updated_at: new Date().toISOString(), docs_message: null }, 'Asked for changes to the CV and cover letter plan');
+        setFeedback('');
+        setShowFeedback(false);
+    };
+
     const cancel = () => save({ docs_status: null, docs_message: null, docs_updated_at: new Date().toISOString() }, 'Cancelled CV and cover letter request');
 
     const copyPath = async (path: string) => {
@@ -101,7 +118,7 @@ export const DocsPanel = ({ job, onChange, onActivity }: DocsPanelProps) => {
     const showForm = status === null || status === 'ready' || status === 'failed';
 
     return (
-        <div className="rounded-2xl border border-white/5 bg-surface-elevated p-5 space-y-4">
+        <div className={className ?? 'rounded-2xl border border-white/5 bg-surface-elevated p-5 space-y-4'}>
             <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
                     <Sparkles className="h-4 w-4 text-accent" /> CV and cover letter
@@ -116,13 +133,31 @@ export const DocsPanel = ({ job, onChange, onActivity }: DocsPanelProps) => {
                             ? <Loader2 className="h-4 w-4 mt-0.5 shrink-0 animate-spin text-blue-300" />
                             : <MessageSquare className="h-4 w-4 mt-0.5 shrink-0 text-muted-foreground" />}
                         <span>
-                            {status === 'requested' && <>Requested {ago(job.docs_requested_at)}. In Claude Code, say <span className="font-mono text-foreground">build the queue</span>.</>}
+                            {status === 'requested' && <>Requested {ago(job.docs_requested_at)}. Claude picks it up within a minute while your Mac is on.</>}
                             {status === 'in_progress' && <>Started {ago(job.docs_updated_at)}.</>}
-                            {status === 'waiting_on_you' && <>Claude has a plan or a question for you in Claude Code.</>}
+                            {status === 'waiting_on_you' && (job.docs_plan ? <>Read the plan below, then approve it or ask for changes.</> : <>Claude has a question for you in Claude Code.</>)}
+                            {status === 'approved' && <>Approved {ago(job.docs_updated_at)}. The build starts within a minute.</>}
                         </span>
                     </div>
                     {job.docs_message && <p className="text-zinc-300 whitespace-pre-wrap">{job.docs_message}</p>}
                     {job.docs_note && <p className="text-xs text-muted-foreground">Your note: {job.docs_note}</p>}
+                    {status === 'waiting_on_you' && job.docs_plan && (
+                        <div className="space-y-3">
+                            <div className="max-h-[480px] overflow-y-auto rounded-xl border border-white/5 bg-background/40 p-3 prose prose-sm prose-invert max-w-none prose-p:leading-relaxed prose-table:text-xs prose-td:align-top">
+                                <ReactMarkdown remarkPlugins={[remarkGfm]}>{job.docs_plan}</ReactMarkdown>
+                            </div>
+                            <div className="flex gap-2">
+                                <Button size="sm" onClick={approve} disabled={saving} className="gap-1.5 flex-1"><ThumbsUp className="h-3.5 w-3.5" /> Approve and build</Button>
+                                <Button size="sm" variant="outline" onClick={() => setShowFeedback(v => !v)} disabled={saving}>Request changes</Button>
+                            </div>
+                            {showFeedback && (
+                                <div className="space-y-2">
+                                    <Textarea value={feedback} onChange={e => setFeedback(e.target.value)} rows={3} placeholder="What should change?" className="text-sm" />
+                                    <Button size="sm" onClick={requestChanges} disabled={saving || !feedback.trim()} className="w-full">Send to Claude</Button>
+                                </div>
+                            )}
+                        </div>
+                    )}
                     <Button variant="ghost" size="sm" onClick={cancel} disabled={saving} className="gap-1.5 text-muted-foreground">
                         <X className="h-3.5 w-3.5" /> Cancel request
                     </Button>

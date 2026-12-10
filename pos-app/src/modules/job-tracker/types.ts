@@ -1,5 +1,6 @@
 
-export type JobStatus = 'wishlist' | 'applied' | 'interviewing' | 'offer' | 'rejected' | 'archived' | 'unavailable';
+export type JobStatus = 'wishlist' | 'applied' | 'interviewing' | 'offer' | 'rejected' | 'archived' | 'unavailable' | 'no_reply';
+export type SourceChannel = 'direct' | 'agency' | 'referral' | 'outreach';
 export type WorkMode = 'remote' | 'hybrid' | 'onsite' | 'unknown';
 export type EmploymentType = 'full-time' | 'part-time' | 'contract' | 'intern' | 'unknown';
 export type ActivityType = 'note' | 'status_change' | 'follow_up';
@@ -19,7 +20,7 @@ export interface JobEvaluation {
 }
 
 // Application documents built by Claude Code (see mcp-server/src/jobsService.ts)
-export type DocsStatus = 'requested' | 'in_progress' | 'waiting_on_you' | 'ready' | 'failed';
+export type DocsStatus = 'requested' | 'in_progress' | 'waiting_on_you' | 'approved' | 'ready' | 'failed';
 export interface DocsFile { label: string; path: string }
 
 export type OfferStatus = 'pending' | 'accepted' | 'declined';
@@ -59,6 +60,11 @@ export interface Job {
     docs_updated_at?: string | null;
     docs_message?: string | null;
     docs_files?: DocsFile[] | null;
+    docs_plan?: string | null;
+    // Outreach and outcomes (docs/specs/JOB_OUTREACH.md)
+    company_id?: string | null;
+    applied_at?: string | null;
+    source_channel?: SourceChannel | null;
     created_at: string;
     updated_at: string;
 }
