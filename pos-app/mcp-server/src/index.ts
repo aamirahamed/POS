@@ -462,7 +462,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       },
       {
         name: "upsert_jobs",
-        description: "Adds or updates Job Tracker roles from career-ops, matched by posting URL. New roles go in as 'wishlist' with source 'career-ops'. Updates only change fit fields (score, verdict, archetype, notes, CV pick, report path, posted date) and fill empty basics; status, priority and notes are owned by POS and never changed.",
+        description: "Adds or updates Job Tracker roles from career-ops, matched by posting URL. New roles go in as 'to_review' (Aamir qualifies them to 'wishlist' before any plan is built) with source 'career-ops'. Updates only change fit fields (score, verdict, archetype, notes, CV pick, report path, posted date) and fill empty basics; status, priority and notes are owned by POS and never changed.",
         inputSchema: {
           type: "object",
           properties: {
@@ -501,7 +501,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         inputSchema: {
           type: "object",
           properties: {
-            status: { type: "string", description: "wishlist, applied, interviewing, offer, rejected, archived or unavailable" },
+            status: { type: "string", description: "to_review (found by Claude, waiting for Aamir to qualify), wishlist (qualified, not applied), applied, interviewing, offer, rejected, no_reply, archived or unavailable" },
             source: { type: "string" },
             limit: { type: "number", description: "Default 200, max 500" }
           }
@@ -540,7 +540,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       },
       {
         name: "upsert_contacts",
-        description: "Adds people to contact about a job or target company. New people go in as 'suggested' for Aamir to confirm in POS; existing people (matched by LinkedIn URL, or name at the company) only get missing details filled, and their status is never changed. Use public sources only, give evidence_url for each, and never guess an email address.",
+        description: "Adds people to Aamir's network: about a job (job_id), at a company (company), or neither (a recruiter or potential referrer to keep in touch with). New people go in as 'suggested' for Aamir to confirm in POS; existing people (matched by LinkedIn URL, or name at the company) only get missing details filled, and their status is never changed. Use public sources only, give evidence_url for each, and never guess an email address.",
         inputSchema: {
           type: "object",
           properties: {
@@ -551,10 +551,10 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
                 type: "object",
                 properties: {
                   name: { type: "string" },
-                  job_id: { type: "string", description: "The job this person is for; the company is taken from it" },
-                  company: { type: "string", description: "Needed when there is no job_id (target-company outreach)" },
+                  job_id: { type: "string", description: "The job this person is for, if any; the company is taken from it" },
+                  company: { type: "string", description: "Their company or recruitment agency, if known" },
                   title: { type: "string" },
-                  kind: { type: "string", description: "hiring_manager, recruiter, peer or mutual (someone Aamir already knows)" },
+                  kind: { type: "string", description: "recruiter, hiring_manager, referrer (could refer him), peer, mutual (someone Aamir already knows) or other" },
                   linkedin_url: { type: "string" },
                   email: { type: "string", description: "Only if published, e.g. in the ad" },
                   source: { type: "string", description: "claude_research (default), linkedin_connection or manual" },
@@ -570,13 +570,16 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       },
       {
         name: "list_contacts",
-        description: "Lists people for a job or company with their status (suggested, confirmed, connect_sent, connected, messaged, replied, no_reply, dismissed) and their message drafts. Filter by job_id, company and/or status (comma-separated).",
+        description: "Lists people in Aamir's network with their status (suggested, confirmed, connect_sent, connected, messaged, replied, no_reply, dismissed), linked job and message drafts. Filter by contact_id, job_id, company, kind and/or status (comma-separated); no_job: true lists only people not tied to a job. No filter lists everyone.",
         inputSchema: {
           type: "object",
           properties: {
+            contact_id: { type: "string" },
             job_id: { type: "string" },
             company: { type: "string" },
-            status: { type: "string" }
+            kind: { type: "string", description: "recruiter, hiring_manager, referrer, peer, mutual, other (comma-separated)" },
+            status: { type: "string" },
+            no_job: { type: "boolean" }
           }
         }
       },
@@ -636,7 +639,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       },
       {
         name: "mark_jobs_unavailable",
-        description: "Marks Job Tracker roles whose postings have closed as 'unavailable', which hides them from the board without deleting them. Only roles in 'wishlist' change; applied, interviewing and other roles are skipped. Pass restore: true to move unavailable roles back to wishlist.",
+        description: "Marks Job Tracker roles whose postings have closed as 'unavailable', which hides them from the board without deleting them. Only roles in 'to_review' or 'wishlist' change; applied, interviewing and other roles are skipped. Pass restore: true to move unavailable roles back to wishlist.",
         inputSchema: {
           type: "object",
           properties: {
@@ -1087,7 +1090,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 
     if (name === "list_contacts") {
       const a = (args ?? {}) as any;
-      const res = await listContacts({ jobId: a.job_id ? String(a.job_id) : undefined, company: a.company ? String(a.company) : undefined, status: a.status ? String(a.status) : undefined });
+      const res = await listContacts({ contactId: a.contact_id ? String(a.contact_id) : undefined, jobId: a.job_id ? String(a.job_id) : undefined, company: a.company ? String(a.company) : undefined, kind: a.kind ? String(a.kind) : undefined, status: a.status ? String(a.status) : undefined, noJob: a.no_job === true });
       return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
     }
 

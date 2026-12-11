@@ -49,6 +49,71 @@ export const addManualContact = async (input: { companyId: string; jobId?: strin
     if (error) throw error;
 };
 
+// ---------- Networking (every person, with or without a job) ----------
+
+export interface NetworkContact extends Contact {
+    job_companies: { name: string } | null;
+    jobs: { role: string; company: string; status: string } | null;
+}
+
+export const loadNetwork = async () => {
+    const { data, error } = await supabase.from('job_contacts')
+        .select(`${CONTACT_COLUMNS}, job_companies(name), jobs(role, company, status)`)
+        .order('status_changed_at', { ascending: false });
+    if (error) throw error;
+    return (data ?? []) as unknown as NetworkContact[];
+};
+
+export const loadCompanyNames = async () => {
+    const { data, error } = await supabase.from('job_companies').select('name').order('name');
+    if (error) throw error;
+    return (data ?? []).map(c => c.name as string);
+};
+
+/** The company row for a name, created if it's new (same key as the database's job_company_key). */
+export const ensureCompany = async (name: string, userId: string) => {
+    const key = companyKey(name);
+    if (!key) return null;
+    const { data: existing, error } = await supabase.from('job_companies').select('id').eq('name_key', key).maybeSingle();
+    if (error) throw error;
+    if (existing) return existing.id as string;
+    const { data, error: insErr } = await supabase.from('job_companies').insert({ user_id: userId, name: name.trim(), name_key: key }).select('id').single();
+    if (insErr) throw insErr;
+    return data.id as string;
+};
+
+export const addNetworkContact = async (input: {
+    name: string; kind: ContactKind; company?: string; title?: string; linkedinUrl?: string; email?: string;
+    jobId?: string | null; notes?: string; draft: boolean;
+}) => {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) throw new Error('Not signed in');
+    let companyId: string | null = null;
+    if (input.jobId) {
+        const { data: job } = await supabase.from('jobs').select('company_id').eq('id', input.jobId).maybeSingle();
+        companyId = job?.company_id ?? null;
+    }
+    if (!companyId && input.company?.trim()) companyId = await ensureCompany(input.company, user.id);
+    const { error } = await supabase.from('job_contacts').insert({
+        user_id: user.id,
+        company_id: companyId,
+        job_id: input.jobId ?? null,
+        name: input.name.trim(),
+        title: input.title?.trim() || null,
+        kind: input.kind,
+        linkedin_url: normaliseLinkedIn(input.linkedinUrl),
+        email: input.email?.trim() || null,
+        notes: input.notes?.trim() || null,
+        source: 'manual',
+        // Confirmed queues their first message (database trigger); suggested just keeps track of them.
+        status: input.draft ? 'confirmed' : 'suggested',
+    });
+    if (error) {
+        if (error.code === '23505') throw new Error('Someone with that LinkedIn profile is already in your network.');
+        throw error;
+    }
+};
+
 export const saveMessageEdit = async (id: string, finalText: string | null) => {
     const { error } = await supabase.from('contact_messages').update({ final_text: finalText, updated_at: new Date().toISOString() }).eq('id', id);
     if (error) throw error;

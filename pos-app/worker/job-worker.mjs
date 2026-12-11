@@ -230,7 +230,7 @@ const notifyQueueItem = async (item, result) => {
             const { data } = await supabase.from('job_contacts').select('name').eq('id', item.contact_id).maybeSingle();
             who = data?.name ? ` for ${data.name}` : '';
         }
-        await notify({ title: `${item.kind === 'draft_followup' ? 'Follow-up' : 'Message'} draft ready${who}`, subject: company ? `${company}: copy it from their card and send it.` : 'Copy it from their card and send it.', jobId: item.job_id, tab: 'people', tag: 'speech_balloon' });
+        await notify({ title: `${item.kind === 'draft_followup' ? 'Follow-up' : 'Message'} draft ready${who}`, subject: company ? `${company}: copy it from their card and send it.` : 'Copy it from their card and send it.', jobId: item.job_id, tab: 'people', path: item.job_id ? undefined : '/jobs?tab=network', tag: 'speech_balloon' });
     }
 };
 

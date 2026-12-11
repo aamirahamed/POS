@@ -25,6 +25,7 @@ import { QueueItem, loadContacts, loadQueue, requestQueue } from './outreach';
 import { Job, JobActivity, JobStatus } from './types';
 
 const STATUS_OPTIONS: { value: JobStatus; label: string; dot: string }[] = [
+    { value: 'to_review', label: 'To review', dot: 'bg-fuchsia-300' },
     { value: 'wishlist', label: 'Wishlist', dot: 'bg-slate-300' },
     { value: 'applied', label: 'Applied', dot: 'bg-sky-400' },
     { value: 'interviewing', label: 'Interviewing', dot: 'bg-amber-400' },

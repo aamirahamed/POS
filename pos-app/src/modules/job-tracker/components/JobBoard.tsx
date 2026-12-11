@@ -7,6 +7,7 @@ import { useState } from 'react';
 import { createPortal } from 'react-dom';
 
 const COLUMNS: { id: JobStatus; title: string }[] = [
+    { id: 'to_review', title: 'To review' },
     { id: 'wishlist', title: 'Wishlist' },
     { id: 'applied', title: 'Applied' },
     { id: 'interviewing', title: 'Interviewing' },

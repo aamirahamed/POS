@@ -9,15 +9,15 @@ import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
 
 type Db = SupabaseClient;
 
-export const JOB_STATUSES = ['wishlist', 'applied', 'interviewing', 'offer', 'rejected', 'no_reply', 'archived', 'unavailable'] as const;
+export const JOB_STATUSES = ['to_review', 'wishlist', 'applied', 'interviewing', 'offer', 'rejected', 'no_reply', 'archived', 'unavailable'] as const;
 export type JobStatus = typeof JOB_STATUSES[number];
 const STATUS_LABEL: Record<JobStatus, string> = {
-  wishlist: 'Wishlist', applied: 'Applied', interviewing: 'Interviewing', offer: 'Offer',
+  to_review: 'To review', wishlist: 'Wishlist', applied: 'Applied', interviewing: 'Interviewing', offer: 'Offer',
   rejected: 'Rejected', no_reply: 'No reply', archived: 'Archived', unavailable: 'Unavailable',
 };
 const ACTIVE: JobStatus[] = ['wishlist', 'applied', 'interviewing', 'offer'];
-export const CONTACT_KINDS = ['hiring_manager', 'recruiter', 'peer', 'mutual'] as const;
-const CONTACT_STATUSES = ['suggested', 'confirmed', 'connect_sent', 'connected', 'messaged', 'replied', 'no_reply', 'dismissed'];
+export const CONTACT_KINDS = ['recruiter', 'hiring_manager', 'referrer', 'peer', 'mutual', 'other'] as const;
+export const CONTACT_STATUSES = ['suggested', 'confirmed', 'connect_sent', 'connected', 'messaged', 'replied', 'no_reply', 'dismissed'];
 const WORK_MODES = ['remote', 'hybrid', 'onsite'];
 const EMPLOYMENT_TYPES = ['full-time', 'part-time', 'contract', 'intern'];
 const MIN_AD = 200; // same as the app's Add a job form
@@ -185,7 +185,8 @@ export const getJob = async (db: Db, a: { job_id: string; include_ad?: boolean }
 };
 
 /** Same as the app's Create plan: one queue item the worker on his Mac hands to Claude Code. */
-const queuePlan = async (db: Db, userId: string, job: { id: string; company_id: string | null; description: string | null }) => {
+const queuePlan = async (db: Db, userId: string, job: { id: string; status: string; company_id: string | null; description: string | null }) => {
+  if (job.status === 'to_review') fail('This role is still to review. Qualify it first (status wishlist), then create the plan.');
   if ((job.description ?? '').trim().length < MIN_AD) fail(`Create plan needs the ad text (at least ${MIN_AD} characters). Add it with update_job (ad), then try again.`);
   const { data: open } = await db.from('job_queue').select('id').eq('job_id', job.id).in('kind', ['create_plan', 'evaluate']).in('status', ['requested', 'in_progress']).limit(1);
   if (open?.length) return 'A plan is already queued for this job.';
@@ -196,7 +197,7 @@ const queuePlan = async (db: Db, userId: string, job: { id: string; company_id: 
 
 export interface AddJobArgs {
   company: string; role: string; url?: string; ad?: string; source?: string; fit_score?: number; notes?: string;
-  location?: string; work_mode?: string; employment_type?: string; salary_range?: string; starred?: boolean; create_plan?: boolean;
+  location?: string; work_mode?: string; employment_type?: string; salary_range?: string; starred?: boolean;
 }
 
 export const addJob = async (db: Db, userId: string, a: AddJobArgs) => {
@@ -226,7 +227,7 @@ export const addJob = async (db: Db, userId: string, a: AddJobArgs) => {
     company, role, url,
     description: a.ad?.trim() || null,
     source: a.source?.trim() || (url ? sourceFromUrl(url) : null),
-    status: 'wishlist', // always the first stage; he marks Applied himself
+    status: 'to_review', // roles Claude adds wait for him to qualify them (to wishlist) or pass
     priority: a.starred ?? false,
     notes: a.notes?.trim() || null,
     location: a.location?.trim() || null,
@@ -234,11 +235,10 @@ export const addJob = async (db: Db, userId: string, a: AddJobArgs) => {
     employment_type: a.employment_type ?? 'unknown',
     salary_range: a.salary_range?.trim() || null,
     ...(a.fit_score !== undefined ? { fit_score: Math.round(a.fit_score * 10) / 10, fit_updated_at: new Date().toISOString() } : {}),
-  }).select('id, company_id, description').single();
+  }).select('id').single();
   if (error) fail(`Couldn't add the job: ${error.message}`);
-  const lines = [`Added ${role} at ${company} to Wishlist. [job ${data!.id}]`];
-  if (a.create_plan) lines.push(await queuePlan(db, userId, data!));
-  else if (!url) lines.push('No posting link saved; add one with update_job when he has it.');
+  const lines = [`Added ${role} at ${company} to To review. [job ${data!.id}]`];
+  if (!url) lines.push('No posting link saved; add one with update_job when he has it.');
   return lines.join(' ');
 };
 
@@ -295,7 +295,8 @@ export const updateJob = async (db: Db, userId: string, a: UpdateJobArgs) => {
   return lines.join(' ');
 };
 
-// ── People ───────────────────────────────────────────────────────────────────
+// ── People (the Networking page) ─────────────────────────────────────────────
+// A person can belong to a job, a company (or recruitment agency), or neither.
 
 const findCompanyId = async (db: Db, name: string) => {
   const { data: key } = await db.rpc('job_company_key', { name });
@@ -304,76 +305,150 @@ const findCompanyId = async (db: Db, name: string) => {
   return (data?.id as string | undefined) ?? null;
 };
 
-export const listContacts = async (db: Db, a: { job_id?: string; company?: string; status?: string; limit?: number }) => {
-  let q = db.from('job_contacts').select('id, name, title, kind, status, next_action_on, job_id, job_companies(name), jobs(role), contact_messages(status)');
+const ensureCompanyId = async (db: Db, userId: string, name: string) => {
+  const existing = await findCompanyId(db, name);
+  if (existing) return existing;
+  const { data: key } = await db.rpc('job_company_key', { name });
+  if (!key) return null;
+  const { data, error } = await db.from('job_companies').insert({ user_id: userId, name: name.trim(), name_key: key }).select('id').single();
+  if (error) fail(`Couldn't add the company: ${error.message}`);
+  return data!.id as string;
+};
+
+type ContactRow = {
+  id: string; name: string; title: string | null; kind: string; status: string; next_action_on: string | null; notes: string | null;
+  job_companies: { name: string } | null; jobs: { role: string; company: string } | null; contact_messages: { status: string }[];
+};
+const CONTACT_SELECT = 'id, name, title, kind, status, next_action_on, notes, job_companies(name), jobs(role, company), contact_messages(status)';
+
+const describeContact = (p: ContactRow, today: string) => {
+  const drafts = p.contact_messages.filter(m => m.status === 'draft').length;
+  const bits = [p.status.replace('_', ' ')];
+  if (drafts) bits.push(`${plural(drafts, 'draft')} ready`);
+  if (p.next_action_on && p.next_action_on <= today && ['messaged', 'connect_sent'].includes(p.status)) bits.push('follow-up due');
+  const where = [p.title, p.job_companies?.name ?? p.jobs?.company].filter(Boolean).join(', ');
+  const job = p.jobs ? `, for ${p.jobs.role}` : '';
+  return `- ${p.name}${where ? `, ${where}` : ''} (${p.kind.replace('_', ' ')}${job}): ${bits.join(', ')} [contact ${p.id}]`;
+};
+
+export interface ListContactsArgs { job_id?: string; company?: string; kind?: string; status?: string; query?: string; no_job?: boolean; limit?: number }
+
+export const listContacts = async (db: Db, a: ListContactsArgs) => {
+  let q = db.from('job_contacts').select(CONTACT_SELECT);
   if (a.job_id) q = q.eq('job_id', a.job_id);
+  if (a.no_job) q = q.is('job_id', null);
   if (a.company) {
     const companyId = await findCompanyId(db, a.company);
     if (!companyId) return `No company called "${a.company}" in the tracker.`;
     q = q.eq('company_id', companyId);
   }
+  if (a.kind) {
+    const kinds = a.kind.split(',').map(s => s.trim()).filter(Boolean);
+    if (kinds.some(k => !(CONTACT_KINDS as readonly string[]).includes(k))) fail(`kind must be from ${CONTACT_KINDS.join(', ')}`);
+    q = q.in('kind', kinds);
+  }
   if (a.status) {
     const statuses = a.status.split(',').map(s => s.trim()).filter(Boolean);
-    const bad = statuses.find(s => !CONTACT_STATUSES.includes(s));
-    if (bad) fail(`status must be from ${CONTACT_STATUSES.join(', ')}`);
+    if (statuses.some(s => !CONTACT_STATUSES.includes(s))) fail(`status must be from ${CONTACT_STATUSES.join(', ')}`);
     q = q.in('status', statuses);
   } else q = q.neq('status', 'dismissed');
+  if (a.query) q = q.or(`name.ilike.${like(a.query)},title.ilike.${like(a.query)}`);
   const { data, error } = await q.order('status_changed_at', { ascending: false }).limit(a.limit ?? 30);
   if (error) fail(`Couldn't list people: ${error.message}`);
-  type Row = { id: string; name: string; title: string | null; kind: string; status: string; next_action_on: string | null; job_companies: { name: string } | null; jobs: { role: string } | null; contact_messages: { status: string }[] };
-  const rows = (data ?? []) as unknown as Row[];
+  const rows = (data ?? []) as unknown as ContactRow[];
   if (!rows.length) return 'No people found.';
   const today = melbourneDate(new Date());
-  return [`${plural(rows.length, 'person')}:`.replace('persons', 'people'), ...rows.map(p => {
-    const drafts = p.contact_messages.filter(m => m.status === 'draft').length;
-    const bits = [p.status.replace('_', ' ')];
-    if (drafts) bits.push(`${plural(drafts, 'draft')} ready`);
-    if (p.next_action_on && p.next_action_on <= today && ['messaged', 'connect_sent'].includes(p.status)) bits.push('follow-up due');
-    const at = [p.job_companies?.name, p.jobs?.role ? `for ${p.jobs.role}` : ''].filter(Boolean).join(' ');
-    return `- ${p.name}${p.title ? `, ${p.title}` : ''} (${p.kind.replace('_', ' ')}${at ? `, ${at}` : ''}): ${bits.join(', ')} [contact ${p.id}]`;
-  })].join('\n');
+  return [`${rows.length === 1 ? '1 person' : `${rows.length} people`}:`, ...rows.map(p => describeContact(p, today))].join('\n');
 };
 
 export interface AddContactArgs {
   name: string; kind: typeof CONTACT_KINDS[number]; job_id?: string; company?: string; title?: string;
-  linkedin_url?: string; email?: string; why?: string; notes?: string; draft_message?: boolean;
+  linkedin_url?: string; email?: string; why?: string; evidence_url?: string; notes?: string; draft_message?: boolean;
 }
 
 export const addContact = async (db: Db, userId: string, a: AddContactArgs) => {
   if (!CONTACT_KINDS.includes(a.kind)) fail(`kind must be one of ${CONTACT_KINDS.join(', ')}`);
+  const name = a.name.trim();
   let companyId: string | null = null;
-  let label = '';
+  let label = 'his network';
   if (a.job_id) {
     const { data: job } = await db.from('jobs').select('company, role, company_id').eq('id', a.job_id).maybeSingle();
     if (!job) fail(`No job with ID ${a.job_id}`);
     companyId = job!.company_id;
     label = `${job!.role} at ${job!.company}`;
-  } else if (a.company) {
-    companyId = await findCompanyId(db, a.company);
-    label = a.company;
-  } else fail('Give job_id, or company for someone not tied to one job');
-  if (!companyId) fail(`"${a.company}" isn't in the tracker yet. Add a job there first, or use the Targets tab in the app.`);
+  } else if (a.company?.trim()) {
+    companyId = await ensureCompanyId(db, userId, a.company);
+    label = `his network (${a.company.trim()})`;
+  }
 
+  // The same person twice: by LinkedIn profile, or by name at the same company
   const linkedin = normaliseLinkedIn(a.linkedin_url);
-  const draft = a.draft_message ?? true;
+  let dupe = db.from('job_contacts').select('id, status');
+  dupe = linkedin ? dupe.eq('linkedin_url', linkedin) : companyId ? dupe.eq('company_id', companyId).ilike('name', name) : dupe.is('company_id', null).ilike('name', name);
+  const { data: existing } = await dupe.limit(1);
+  if (existing?.length) return `${name} is already in his network (${existing[0].status.replace('_', ' ')}). Nothing added. [contact ${existing[0].id}]`;
+
+  const draft = a.draft_message ?? false;
   const { data, error } = await db.from('job_contacts').insert({
     user_id: userId,
     company_id: companyId,
     job_id: a.job_id ?? null,
-    name: a.name.trim(),
+    name,
     title: a.title?.trim() || null,
     kind: a.kind,
     linkedin_url: linkedin,
     email: a.email?.trim() || null,
     why: a.why?.trim() || null,
+    evidence_url: a.evidence_url?.trim() || null,
     notes: a.notes?.trim() || null,
-    source: 'manual',
-    // Confirmed is what the app uses for people he adds himself; it queues their message draft
+    source: a.evidence_url ? 'claude_research' : 'manual',
+    // Confirmed queues their first message on his Mac (database trigger); suggested waits for him in Networking
     status: draft ? 'confirmed' : 'suggested',
   }).select('id').single();
-  if (error) {
-    if (error.code === '23505') fail('Someone with that LinkedIn profile is already in the tracker.');
-    fail(`Couldn't add them: ${error.message}`);
+  if (error) fail(`Couldn't add them: ${error.message}`);
+  return `Added ${name} (${a.kind.replace('_', ' ')}) to ${label}.${draft ? ' Claude will draft their first message while his Mac is on.' : ' He can press Reach out in Networking to get a draft.'} [contact ${data!.id}]`;
+};
+
+export interface UpdateContactArgs {
+  contact_id: string; status?: string; notes?: string; follow_up_on?: string | null; title?: string; email?: string; linkedin_url?: string;
+  kind?: typeof CONTACT_KINDS[number]; job_id?: string | null;
+}
+
+export const updateContact = async (db: Db, a: UpdateContactArgs) => {
+  const { data: current } = await db.from('job_contacts').select('id, name, notes').eq('id', a.contact_id).maybeSingle();
+  if (!current) fail(`No person with ID ${a.contact_id}`);
+  const now = new Date().toISOString();
+  const patch: Record<string, unknown> = {};
+  if (a.status !== undefined) {
+    if (!CONTACT_STATUSES.includes(a.status)) fail(`status must be one of ${CONTACT_STATUSES.join(', ')}`);
+    patch.status = a.status;
+    patch.status_changed_at = now;
+    // Same reminders as the app: check a request in 5 days, follow up a message in 7
+    if (a.follow_up_on === undefined) {
+      const days = a.status === 'connect_sent' ? 5 : a.status === 'messaged' ? 7 : null;
+      patch.next_action_on = days ? melbourneDate(new Date(Date.now() + days * 86_400_000)) : null;
+    }
   }
-  return `Added ${a.name.trim()} (${a.kind.replace('_', ' ')}) to ${label}.${draft ? ' Claude will draft their message while his Mac is on.' : ' Saved as a suggestion; confirm them in the app to get a draft.'} [contact ${data!.id}]`;
+  if (a.follow_up_on !== undefined) {
+    if (a.follow_up_on !== null && !isDate(a.follow_up_on)) fail('follow_up_on must be YYYY-MM-DD, or null to clear it');
+    patch.next_action_on = a.follow_up_on;
+  }
+  if (a.notes?.trim()) {
+    const stamp = shortDate(now);
+    patch.notes = current!.notes ? `${current!.notes}\n\n${stamp}: ${a.notes.trim()}` : `${stamp}: ${a.notes.trim()}`;
+  }
+  if (a.title !== undefined) patch.title = a.title.trim() || null;
+  if (a.email !== undefined) patch.email = a.email.trim() || null;
+  if (a.linkedin_url !== undefined) patch.linkedin_url = normaliseLinkedIn(a.linkedin_url);
+  if (a.kind !== undefined) {
+    if (!CONTACT_KINDS.includes(a.kind)) fail(`kind must be one of ${CONTACT_KINDS.join(', ')}`);
+    patch.kind = a.kind;
+  }
+  if (a.job_id !== undefined) patch.job_id = a.job_id;
+  if (!Object.keys(patch).length) fail('Nothing to change');
+  patch.updated_at = now;
+  const { error } = await db.from('job_contacts').update(patch).eq('id', a.contact_id);
+  if (error) fail(error.code === '23505' ? 'Someone else already has that LinkedIn profile.' : error.message);
+  const { data: row } = await db.from('job_contacts').select(CONTACT_SELECT).eq('id', a.contact_id).single();
+  return `Updated: ${describeContact(row as unknown as ContactRow, melbourneDate(new Date())).slice(2)}`;
 };

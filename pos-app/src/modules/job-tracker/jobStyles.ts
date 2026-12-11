@@ -12,6 +12,7 @@ export const SUCCESS = 'h-11 gap-2 rounded-full bg-gradient-to-r from-emerald-50
 
 
 export const STATUS_CONFIG: Record<JobStatus, { label: string; dot: string }> = {
+    to_review: { label: 'To review', dot: 'bg-fuchsia-300' },
     wishlist: { label: 'Wishlist', dot: 'bg-slate-300' },
     applied: { label: 'Applied', dot: 'bg-sky-400' },
     interviewing: { label: 'Interviewing', dot: 'bg-amber-400' },

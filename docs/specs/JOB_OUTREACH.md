@@ -67,6 +67,20 @@ Goal: everything career-ops offers for a role from one click in POS, with no bac
 - Migration `20261210010000_job_autopilot.sql`: queue kinds `create_plan` and `evaluate`, `job_queue.attempts`, `jobs.docs_plan`, docs status `approved`, the draft trigger.
 - The skills `run-job-queue` and `build-applications` have an "Unattended mode" section the worker's prompt points to.
 
+## A3. Networking and roles to review (built 2026-12-11)
+
+- **Networking** (Job Tracker → Networking): every person in the search, with or without a job or company
+  (`job_contacts.company_id` is now optional). Kinds: recruiter, hiring manager, referrer, in the team,
+  you know them, other. Stages: to act on, waiting, replied, closed. Each row expands to the same contact
+  card as a job page, plus notes and "Draft a follow-up". Add a person: optional company or agency
+  (created if new), optional job, and "Draft a first message" (confirmed, which queues the draft).
+- People can be added by career-ops (desktop `upsert_contacts`, with no job or company needed) and by
+  any MCP client (hosted `add_contact`, `update_contact`, `list_contacts`). Claude-found people go in as
+  suggested.
+- **To review**: a new first job status. Roles Claude adds (hosted `add_job`, career-ops `upsert_jobs`)
+  land there; Aamir qualifies them (to wishlist) or passes (archived) from the list row or the job page.
+  Create plan needs a qualified role. Roles he adds himself (Add a job) go straight to wishlist.
+
 ## B. Follow-ups (second)
 
 - **Due dates computed in the database:** applied +7 → follow_up_1, +14 → follow_up_2, +21 → ask for No reply. For contacts: message sent +7 with no reply → one nudge, then close as no_reply at +14.

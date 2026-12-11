@@ -1,5 +1,5 @@
 
-export type JobStatus = 'wishlist' | 'applied' | 'interviewing' | 'offer' | 'rejected' | 'archived' | 'unavailable' | 'no_reply';
+export type JobStatus = 'to_review' | 'wishlist' | 'applied' | 'interviewing' | 'offer' | 'rejected' | 'archived' | 'unavailable' | 'no_reply';
 export type SourceChannel = 'direct' | 'agency' | 'referral' | 'outreach';
 export type WorkMode = 'remote' | 'hybrid' | 'onsite' | 'unknown';
 export type EmploymentType = 'full-time' | 'part-time' | 'contract' | 'intern' | 'unknown';

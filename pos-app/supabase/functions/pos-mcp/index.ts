@@ -13,7 +13,7 @@ import { z } from 'npm:zod@4';
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
 import { TASK_PLACEMENT_RULES } from '../_shared/taskRules.ts';
 import { addTask, listTasks, mapOutline, needsYou, project, search, updateTask } from './tools.ts';
-import { addContact, addJob, CONTACT_KINDS, getJob, JOB_STATUSES, listContacts, listJobs, updateJob } from './jobs.ts';
+import { addContact, addJob, CONTACT_KINDS, CONTACT_STATUSES, getJob, JOB_STATUSES, listContacts, listJobs, updateContact, updateJob } from './jobs.ts';
 
 const PROJECT_URL = 'https://iykdzhvlgraafoalzlbf.supabase.co';
 
@@ -27,7 +27,9 @@ const INSTRUCTIONS = `POS is Aamir's personal operating system. His to-dos are t
 He often uses this by voice on his phone or Apple Watch: keep replies short and spoken-friendly, and don't read out IDs.
 Today's list is the tasks he picked for today plus anything due today. Dates are Melbourne time.
 
-Job Tracker: his job search. Each job has a status: wishlist (saved, not applied yet), applied, interviewing, offer, rejected, no_reply (applied and went quiet), archived (he dropped it) or unavailable (the ad closed). New jobs always start in wishlist; only mark one applied when he says he applied. Jobs are never deleted: use rejected, archived or unavailable. "Create plan" (create_plan on add_job or update_job, same as the app's button) queues Claude Code on his Mac to evaluate the role, find people and write a CV and cover letter plan for him to approve in the app; it needs the ad text. People are recruiters, hiring managers, peers and mutual connections for a job or company; Claude never contacts anyone, he sends every message himself.
+Job Tracker: his job search. Each job has a status: to_review (found by Claude, waiting for him), wishlist (qualified, not applied yet), applied, interviewing, offer, rejected, no_reply (applied and went quiet), archived (he dropped or passed on it) or unavailable (the ad closed). Roles you add land in to_review for him to review. When he likes one, he qualifies it (status wishlist); when he doesn't, he passes (archived). Only qualified roles get a plan: "Create plan" (create_plan on update_job, same as the app's button) queues Claude Code on his Mac to evaluate the role, find people and write a CV and cover letter plan for him to approve in the app; it needs the ad text. Only mark a job applied when he says he applied. Jobs are never deleted.
+
+Networking: everyone in his job search (recruiters, hiring managers, referrers, peers, people he knows), with or without a job or company. People you find go in as suggested for him to confirm; people he asks you to add or message can be confirmed straight away (draft_message), which queues Claude on his Mac to draft their first message. Claude never contacts anyone: he sends every message himself, then you can record it (update_contact status messaged).
 
 ${TASK_PLACEMENT_RULES}`;
 
@@ -123,7 +125,7 @@ const buildServer = (db: SupabaseClient, userId: string) => {
   // ── Job Tracker ──
   server.registerTool('list_jobs', {
     title: 'List jobs',
-    description: "Lists jobs in his Job Tracker with status, applied date, fit score (out of 5) and whether a CV and cover letter exist. Default: active jobs (wishlist, applied, interviewing, offer), most recently updated first.",
+    description: "Lists jobs in his Job Tracker with status, applied date, fit score (out of 5) and whether a CV and cover letter exist. Default: active jobs (wishlist, applied, interviewing, offer), most recently updated first. status to_review lists the roles waiting for his review.",
     inputSchema: z.object({
       status: z.enum(['active', 'all', ...JOB_STATUSES]).optional(),
       query: z.string().optional().describe('Only jobs whose company or role contains this.'),
@@ -143,7 +145,7 @@ const buildServer = (db: SupabaseClient, userId: string) => {
 
   server.registerTool('add_job', {
     title: 'Add job',
-    description: "Adds a job to his tracker in wishlist (never applied). Skips it if the same posting or the same role at the same company is already there. Pass ad (the pasted job ad) and create_plan: true to start the plan straight away, like the app's Add a job.",
+    description: "Adds a role for him to review: it lands in to_review, never further. Skips it if the same posting or the same role at the same company is already there. Include the ad text when you have it, so a plan can be built once he qualifies the role.",
     inputSchema: z.object({
       company: z.string().min(1),
       role: z.string().min(1),
@@ -157,14 +159,13 @@ const buildServer = (db: SupabaseClient, userId: string) => {
       employment_type: z.enum(['full-time', 'part-time', 'contract', 'intern']).optional(),
       salary_range: z.string().optional(),
       starred: z.boolean().optional(),
-      create_plan: z.boolean().optional().describe('Queue Create plan (needs the ad text).'),
     }),
     annotations: write,
   }, a => run(() => addJob(db, userId, a)));
 
   server.registerTool('update_job', {
     title: 'Update job',
-    description: "Changes a job: status, the date he applied (applied_on; moves a wishlist job to applied), a note (added with today's date, never replacing earlier notes), the ad text, the posting link, the star, or create_plan: true to queue Create plan. No deleting: use status rejected, archived or unavailable.",
+    description: "Changes a job: status (qualify a to_review role with wishlist, pass with archived), the date he applied (applied_on; moves a wishlist job to applied), a note (added with today's date, never replacing earlier notes), the ad text, the posting link, the star, or create_plan: true to queue Create plan (qualified roles only; can go with status wishlist in the same call). No deleting: use status rejected, archived or unavailable.",
     inputSchema: z.object({
       job_id: z.string(),
       status: z.enum(JOB_STATUSES).optional(),
@@ -180,10 +181,13 @@ const buildServer = (db: SupabaseClient, userId: string) => {
 
   server.registerTool('list_contacts', {
     title: 'List people',
-    description: "People in his job search (recruiters, hiring managers, peers, mutual connections) with where things stand: suggested, confirmed, connect_sent, connected, messaged, replied, no_reply. Filter by job or company. Dismissed people are hidden unless asked for.",
+    description: "People in his network (recruiters, hiring managers, referrers, peers, people he knows) with where things stand: suggested, confirmed, connect_sent, connected, messaged, replied, no_reply. Filter by job, company, kind, name or no_job. Dismissed people are hidden unless asked for.",
     inputSchema: z.object({
       job_id: z.string().optional(),
       company: z.string().optional(),
+      kind: z.string().optional().describe(`One kind or a comma-separated list: ${CONTACT_KINDS.join(', ')}.`),
+      query: z.string().optional().describe('Name or title contains this.'),
+      no_job: z.boolean().optional().describe('Only people not tied to a job.'),
       status: z.string().optional().describe('One status or a comma-separated list.'),
       limit: z.number().int().min(1).max(100).optional(),
     }),
@@ -192,7 +196,7 @@ const buildServer = (db: SupabaseClient, userId: string) => {
 
   server.registerTool('add_contact', {
     title: 'Add person',
-    description: "Adds a person he wants to reach for a job (job_id) or a company already in the tracker. They're confirmed, like people he adds in the app, so Claude drafts their message on his Mac; draft_message: false saves them as a suggestion instead. Never guess an email address.",
+    description: "Adds a person to his network: for a job (job_id), at a company or recruitment agency (company, added if new), or neither. Skips someone already there. They go in as suggested for him to confirm in Networking; draft_message: true (only when he asks to message them) confirms them and queues their first draft on his Mac. Never guess an email address.",
     inputSchema: z.object({
       name: z.string().min(1),
       kind: z.enum(CONTACT_KINDS),
@@ -202,11 +206,29 @@ const buildServer = (db: SupabaseClient, userId: string) => {
       linkedin_url: z.string().optional(),
       email: z.string().optional().describe('Only one he gives or that is published.'),
       why: z.string().optional().describe('One line on why this person.'),
+      evidence_url: z.string().optional().describe('The public page that shows their role, when you found them.'),
       notes: z.string().optional(),
       draft_message: z.boolean().optional(),
     }),
     annotations: write,
   }, a => run(() => addContact(db, userId, a)));
+
+  server.registerTool('update_contact', {
+    title: 'Update person',
+    description: "Records what happened with a person, as he tells you: status (confirmed = reach out, which queues a draft; connect_sent; connected; messaged, which sets a follow-up in 7 days; replied; no_reply; dismissed), a note (added with today's date), the follow-up date, their details, or the job they're linked to (job_id, or null to unlink). Never mark something sent unless he says he sent it.",
+    inputSchema: z.object({
+      contact_id: z.string(),
+      status: z.enum(CONTACT_STATUSES as [string, ...string[]]).optional(),
+      notes: z.string().optional().describe('A note to add.'),
+      follow_up_on: z.string().nullable().optional().describe('YYYY-MM-DD, or null to clear.'),
+      title: z.string().optional(),
+      email: z.string().optional(),
+      linkedin_url: z.string().optional(),
+      kind: z.enum(CONTACT_KINDS).optional(),
+      job_id: z.string().nullable().optional(),
+    }),
+    annotations: write,
+  }, a => run(() => updateContact(db, a)));
 
   return server;
 };

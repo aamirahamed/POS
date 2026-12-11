@@ -11,7 +11,7 @@ import { parseReport } from './reportParser.js';
 const WORK_MODES = ['remote', 'hybrid', 'onsite', 'unknown'];
 const EMPLOYMENT_TYPES = ['full-time', 'part-time', 'contract', 'intern', 'unknown'];
 const VERDICTS = ['PASS', 'MARGINAL', 'FAIL', 'SKIP'];
-const STATUSES = ['wishlist', 'applied', 'interviewing', 'offer', 'rejected', 'archived', 'unavailable', 'no_reply'];
+const STATUSES = ['to_review', 'wishlist', 'applied', 'interviewing', 'offer', 'rejected', 'archived', 'unavailable', 'no_reply'];
 
 const FIT_FIELDS = ['fit_score', 'fit_verdict', 'archetype', 'fit_notes', 'cv_pick', 'report_path', 'posted_at', 'report_md', 'evaluation'] as const;
 
@@ -105,7 +105,8 @@ export const upsertJobs = async (jobs: unknown) => {
                 const { error: insErr } = await supabase.from('jobs').insert({
                     ...defined(row),
                     user_id: MCP_USER_ID,
-                    status: 'wishlist',
+                    // Roles Claude finds wait for Aamir to qualify them (to_review -> wishlist).
+                    status: 'to_review',
                     source: 'career-ops',
                     fit_updated_at: row.fit_score !== undefined || row.fit_verdict ? now : undefined,
                 });
@@ -170,21 +171,21 @@ export const listJobs = async (opts: { status?: string; source?: string; limit?:
 };
 
 // Closed postings: career-ops' liveness check finds them, POS hides them.
-// Only wishlist roles can be marked unavailable (and only unavailable ones
+// Only roles not yet applied for (to_review, wishlist) can be marked unavailable (and only unavailable ones
 // restored), so a role he has applied to or is interviewing for is never touched.
 export const markJobsUnavailable = async (input: { ids?: unknown; restore?: unknown; reason?: unknown }) => {
     const ids = Array.isArray(input.ids) ? input.ids.map(String).filter(Boolean) : [];
     if (ids.length === 0) throw new Error('ids must be a non-empty array');
     if (ids.length > 500) throw new Error('send at most 500 ids per call');
     const restore = Boolean(input.restore);
-    const [from, to] = restore ? ['unavailable', 'wishlist'] : ['wishlist', 'unavailable'];
+    const [from, to] = restore ? [['unavailable'], 'wishlist'] : [['to_review', 'wishlist'], 'unavailable'];
 
     const { data, error } = await supabase
         .from('jobs')
         .update({ status: to })
         .in('id', ids)
         .eq('user_id', MCP_USER_ID)
-        .eq('status', from)
+        .in('status', from)
         .select('id, company, role');
     if (error) throw error;
     const changed = data ?? [];

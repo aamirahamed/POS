@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { addDays, differenceInCalendarDays, format } from 'date-fns';
 import {
-    ArrowRight, CheckCircle2, Circle, ExternalLink, FileText, Gauge, Loader2, MessageSquare, OctagonX, PartyPopper, Rocket,
-    Sparkles, Users,
+    ArrowRight, CheckCircle2, Circle, ExternalLink, FileText, Gauge, Inbox, Loader2, MessageSquare, OctagonX, PartyPopper, Rocket,
+    Sparkles, ThumbsDown, ThumbsUp, Users,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
@@ -102,7 +102,18 @@ export const NextStepCard = ({ job, planItem, people, hasDescription, busy, onCr
         );
     }
 
-    // 2. Not evaluated yet: create the plan (paste the ad first if there's none).
+    // 2. Found by Claude: Aamir qualifies it (Wishlist) before any plan, or passes on it.
+    if (job.status === 'to_review') {
+        return (
+            <Shell tone="violet" icon={Inbox} title="Review this role" text="Claude found it for you. Qualify it if you like it, then create a plan.">
+                {job.url && <Button asChild className={SECONDARY}><a href={job.url} target="_blank" rel="noopener noreferrer"><ExternalLink className="h-4 w-4" /> Open posting</a></Button>}
+                <Button onClick={() => onStatus('archived')} disabled={busy} className={SECONDARY}><ThumbsDown className="h-4 w-4" /> Pass</Button>
+                <Button onClick={() => onStatus('wishlist')} disabled={busy} className={cn(PRIMARY, 'h-10')}><ThumbsUp className="h-4 w-4" /> Qualify</Button>
+            </Shell>
+        );
+    }
+
+    // 3. Not evaluated yet: create the plan (paste the ad first if there's none).
     if (!evaluated) {
         const failed = planItem?.status === 'failed';
         return (
@@ -121,7 +132,7 @@ export const NextStepCard = ({ job, planItem, people, hasDescription, busy, onCr
         );
     }
 
-    // 3. CV and cover letter states.
+    // 4. CV and cover letter states.
     if (docs === 'waiting_on_you') {
         return <Shell tone="violet" icon={FileText} title={job.docs_plan ? 'Approve your CV plan' : 'Claude has a question for you'} text={job.docs_plan ? 'Read the plan, then approve it or ask for changes.' : 'Answer it in Claude Code.'}>{go('application', job.docs_plan ? 'Review the plan' : 'Open')}</Shell>;
     }
@@ -132,7 +143,7 @@ export const NextStepCard = ({ job, planItem, people, hasDescription, busy, onCr
         return <Shell tone="red" icon={OctagonX} title="The CV build stopped" text="See what went wrong and try again.">{go('application', 'Open')}</Shell>;
     }
 
-    // 4. Where the application stands.
+    // 5. Where the application stands.
     if (job.status === 'wishlist') {
         if (hardStop && docs !== 'ready') {
             return (

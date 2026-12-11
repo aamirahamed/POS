@@ -7,10 +7,11 @@ export const daysSince = (iso: string, now: number) => Math.max(0, Math.floor((n
 
 // ---------- status groups (the list's quick filter) ----------
 
-export type StatusGroup = 'active' | 'to_apply' | 'applied' | 'interviewing' | 'closed';
+export type StatusGroup = 'active' | 'to_review' | 'to_apply' | 'applied' | 'interviewing' | 'closed';
 
 const GROUP_STATUSES: Record<StatusGroup, JobStatus[]> = {
     active: ['wishlist', 'applied', 'interviewing', 'offer'],
+    to_review: ['to_review'],
     to_apply: ['wishlist'],
     applied: ['applied'],
     interviewing: ['interviewing', 'offer'],
@@ -19,6 +20,7 @@ const GROUP_STATUSES: Record<StatusGroup, JobStatus[]> = {
 
 export const STATUS_GROUPS: { id: StatusGroup; label: string }[] = [
     { id: 'active', label: 'Active' },
+    { id: 'to_review', label: 'To review' },
     { id: 'to_apply', label: 'To apply' },
     { id: 'applied', label: 'Applied' },
     { id: 'interviewing', label: 'Interviews' },
@@ -40,6 +42,7 @@ export const nextStep = (job: Job, now: number): NextStep | null => {
     if (docs === 'failed') return { label: 'CV build stopped', tone: 'red', tab: 'application' };
     if (docs === 'requested' || docs === 'approved' || docs === 'in_progress') return { label: 'Claude is working', tone: 'sky', tab: 'application' };
 
+    if (job.status === 'to_review') return { label: 'Review role', tone: 'violet' };
     if (job.status === 'wishlist') {
         if (docs === 'ready') return { label: 'Apply now', tone: 'emerald' };
         if (SKIP.test(job.fit_verdict ?? '')) return { label: 'Suggested skip', tone: 'slate' };

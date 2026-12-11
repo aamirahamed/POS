@@ -8,7 +8,7 @@ import { supabase, MCP_USER_ID } from './supabase.js';
 
 const QUEUE_KINDS = ['create_plan', 'evaluate', 'find_people', 'draft_intro', 'draft_followup', 'gambit_company'];
 const QUEUE_STATUSES = ['in_progress', 'waiting_on_you', 'ready', 'failed'];
-const CONTACT_KINDS = ['hiring_manager', 'recruiter', 'peer', 'mutual'];
+const CONTACT_KINDS = ['hiring_manager', 'recruiter', 'referrer', 'peer', 'mutual', 'other'];
 const CONTACT_SOURCES = ['claude_research', 'linkedin_connection', 'manual'];
 const CHANNELS = ['linkedin_message', 'email'];
 const PURPOSES = ['intro', 'follow_up_1', 'follow_up_2'];
@@ -96,15 +96,13 @@ export const upsertContacts = async (contacts: unknown) => {
                 companyId = job.company_id ?? undefined;
                 companyName = companyName ?? job.company;
             }
-            if (!companyId) {
-                if (!companyName) throw new Error('pass company or job_id');
-                companyId = await ensureCompany(companyName);
-            }
+            // Networking contacts need neither a job nor a company (e.g. an independent recruiter).
+            if (!companyId && companyName) companyId = await ensureCompany(companyName);
 
             const linkedin = normaliseLinkedIn(str(raw.linkedin_url));
             const row = {
                 user_id: MCP_USER_ID,
-                company_id: companyId,
+                company_id: companyId ?? null,
                 job_id: jobId ?? null,
                 name,
                 title: str(raw.title) ?? null,
@@ -118,7 +116,9 @@ export const upsertContacts = async (contacts: unknown) => {
 
             // Match an existing person by LinkedIn URL, else by name at the same company.
             let query = supabase.from('job_contacts').select('id, status, job_id').eq('user_id', MCP_USER_ID);
-            query = linkedin ? query.eq('linkedin_url', linkedin) : query.eq('company_id', companyId).ilike('name', name);
+            query = linkedin ? query.eq('linkedin_url', linkedin)
+                : companyId ? query.eq('company_id', companyId).ilike('name', name)
+                    : query.is('company_id', null).ilike('name', name);
             const { data: existing, error: findErr } = await query.limit(1).maybeSingle();
             if (findErr) throw findErr;
 
@@ -140,13 +140,16 @@ export const upsertContacts = async (contacts: unknown) => {
     return results;
 };
 
-export const listContacts = async (opts: { jobId?: string; company?: string; status?: string } = {}) => {
+export const listContacts = async (opts: { jobId?: string; company?: string; status?: string; contactId?: string; kind?: string; noJob?: boolean } = {}) => {
     let query = supabase
         .from('job_contacts')
-        .select('id, name, title, kind, status, linkedin_url, email, why, evidence_url, job_id, next_action_on, notes, job_companies(name), contact_messages(id, channel, purpose, subject, status, sent_at, replied_at, draft, final_text)')
+        .select('id, name, title, kind, status, linkedin_url, email, why, evidence_url, job_id, company_id, next_action_on, notes, job_companies(name), jobs(role, company, status), contact_messages(id, channel, purpose, subject, status, sent_at, replied_at, draft, final_text)')
         .eq('user_id', MCP_USER_ID)
         .order('created_at', { ascending: true });
+    if (opts.contactId) query = query.eq('id', opts.contactId);
     if (opts.jobId) query = query.eq('job_id', opts.jobId);
+    if (opts.noJob) query = query.is('job_id', null);
+    if (opts.kind) query = query.in('kind', opts.kind.split(',').map(s => s.trim()));
     if (opts.company) {
         const { data: co } = await supabase.from('job_companies').select('id').eq('user_id', MCP_USER_ID).eq('name_key', companyKey(opts.company)).maybeSingle();
         if (!co) return [];

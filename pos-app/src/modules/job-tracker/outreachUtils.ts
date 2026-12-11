@@ -1,7 +1,7 @@
 // Types and pure helpers for job outreach (tested in outreach.test.ts).
 // Data access lives in outreach.ts.
 
-export type ContactKind = 'hiring_manager' | 'recruiter' | 'peer' | 'mutual';
+export type ContactKind = 'hiring_manager' | 'recruiter' | 'referrer' | 'peer' | 'mutual' | 'other';
 export type ContactStatus = 'suggested' | 'confirmed' | 'connect_sent' | 'connected' | 'messaged' | 'replied' | 'no_reply' | 'dismissed';
 export type MessageChannel = 'linkedin_message' | 'email';
 export type MessagePurpose = 'intro' | 'follow_up_1' | 'follow_up_2';
@@ -24,7 +24,7 @@ export interface ContactMessage {
 
 export interface Contact {
     id: string;
-    company_id: string;
+    company_id: string | null;
     job_id: string | null;
     name: string;
     title: string | null;
@@ -80,8 +80,10 @@ export interface Connection {
 export const KIND_LABEL: Record<ContactKind, string> = {
     hiring_manager: 'Hiring manager',
     recruiter: 'Recruiter',
+    referrer: 'Referrer',
     peer: 'In the team',
     mutual: 'You know them',
+    other: 'Other',
 };
 
 export const STATUS_LABEL: Record<ContactStatus, { label: string; tone: string }> = {

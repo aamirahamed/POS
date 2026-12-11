@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Check, LayoutGrid, List, Plus, Puzzle, Search, SlidersHorizontal, Target, Workflow } from 'lucide-react';
+import { Check, LayoutGrid, List, Plus, Puzzle, Search, SlidersHorizontal, Target, UserPlus, Users, Workflow } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -10,6 +10,7 @@ import { JobBoard } from './components/JobBoard';
 import { JobTableView } from './components/JobTableView';
 import { SkillsView } from './components/SkillsView';
 import { TargetsView } from './components/TargetsView';
+import { NetworkingView } from './components/NetworkingView';
 import { AddJobDialog } from './components/AddJobDialog';
 import { NeedsYouButton, TrackerInsights } from './components/TrackerInsights';
 import { isQueued } from './components/DocsBadge';
@@ -20,9 +21,9 @@ import { FIELD, PRIMARY } from './jobStyles';
 import { EmploymentType } from './types';
 
 // The Job Tracker: the numbers and what needs you first, then a calm list.
-// Views: Pipeline (list or board), Targets, Skills.
+// Views: Pipeline (list or board), Networking, Targets, Skills.
 
-type View = 'pipeline' | 'targets' | 'skills';
+type View = 'pipeline' | 'network' | 'targets' | 'skills';
 type Layout = 'list' | 'board';
 
 const SORT_KEY = 'job-tracker-sort';
@@ -47,6 +48,7 @@ const TYPES: { value: EmploymentType; label: string }[] = [
 
 const VIEWS: { id: View; label: string; icon: typeof Workflow }[] = [
     { id: 'pipeline', label: 'Pipeline', icon: Workflow },
+    { id: 'network', label: 'Networking', icon: Users },
     { id: 'targets', label: 'Targets', icon: Target },
     { id: 'skills', label: 'Skills', icon: Puzzle },
 ];
@@ -62,6 +64,7 @@ export const JobTrackerPage = () => {
     const { jobs, fetchJobs } = useJobTrackerStore();
     const [params, setParams] = useSearchParams();
     const [isAddOpen, setIsAddOpen] = useState(false);
+    const [isPersonOpen, setIsPersonOpen] = useState(false);
     const [search, setSearch] = useState('');
     const [group, setGroup] = useState<StatusGroup>('active');
     const [sortBy, setSortBy] = useState<JobSort>(() => readStored(SORT_KEY, JOB_SORT_OPTIONS.map(o => o.value), 'newest'));
@@ -73,7 +76,7 @@ export const JobTrackerPage = () => {
 
     // Old links used ?tab=kanban / table; they land on the Pipeline in that layout.
     const rawTab = params.get('tab');
-    const view: View = rawTab === 'skills' || rawTab === 'targets' ? rawTab : 'pipeline';
+    const view: View = rawTab === 'skills' || rawTab === 'targets' || rawTab === 'network' ? rawTab : 'pipeline';
     const [layout, setLayout] = useState<Layout>(() => (rawTab === 'kanban' ? 'board' : readStored<Layout>(LAYOUT_KEY, ['list', 'board'], 'list')));
     const changeView = (v: View) => { setSearch(''); setParams(v === 'pipeline' ? {} : { tab: v }, { replace: true }); };
     const changeLayout = (l: Layout) => { setLayout(l); store(LAYOUT_KEY, l); };
@@ -128,9 +131,15 @@ export const JobTrackerPage = () => {
                             ))}
                         </nav>
                         <NeedsYouButton jobs={jobs} now={now} />
-                        <Button onClick={() => setIsAddOpen(true)} className={PRIMARY}>
-                            <Plus className="h-4 w-4" /> Add a job
-                        </Button>
+                        {view === 'network' ? (
+                            <Button onClick={() => setIsPersonOpen(true)} className={PRIMARY}>
+                                <UserPlus className="h-4 w-4" /> Add a person
+                            </Button>
+                        ) : (
+                            <Button onClick={() => setIsAddOpen(true)} className={PRIMARY}>
+                                <Plus className="h-4 w-4" /> Add a job
+                            </Button>
+                        )}
                     </div>
                 </div>
 
@@ -212,6 +221,13 @@ export const JobTrackerPage = () => {
                             ? <JobTableView jobs={listJobs} now={now} />
                             : <div className="h-[70vh] min-h-[480px]"><JobBoard jobs={boardJobs} sortBy={sortBy} /></div>}
                     </>
+                )}
+
+                {view === 'network' && (
+                    <div className="space-y-4">
+                        {searchBox('Search people, companies or roles')}
+                        <NetworkingView searchQuery={search} addOpen={isPersonOpen} onAddOpenChange={setIsPersonOpen} />
+                    </div>
                 )}
 
                 {view === 'targets' && (

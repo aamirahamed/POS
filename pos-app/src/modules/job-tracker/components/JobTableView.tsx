@@ -1,5 +1,5 @@
 import { useNavigate } from 'react-router-dom';
-import { Ban, ExternalLink, MapPin, MoreHorizontal, Star, Trash2 } from 'lucide-react';
+import { Ban, ExternalLink, MapPin, MoreHorizontal, Star, ThumbsDown, ThumbsUp, Trash2 } from 'lucide-react';
 import { useJobTrackerStore } from '@/store/useJobTrackerStore';
 import { cn } from '@/lib/utils';
 import {
@@ -85,7 +85,16 @@ export const JobTableView = ({ jobs, now }: { jobs: Job[]; now: number }) => {
                         </div>
 
                         <div className="hidden min-w-0 md:block">
-                            {step && (
+                            {job.status === 'to_review' ? (
+                                <div className="flex items-center gap-1.5" onClick={e => e.stopPropagation()}>
+                                    <button type="button" onClick={() => updateJobStatus(job.id, 'wishlist')} className="inline-flex items-center gap-1.5 rounded-full bg-emerald-400/15 px-3 py-1 text-xs font-medium text-emerald-100 ring-1 ring-emerald-300/30 transition-colors hover:bg-emerald-400/25">
+                                        <ThumbsUp className="h-3.5 w-3.5" /> Qualify
+                                    </button>
+                                    <button type="button" onClick={() => updateJobStatus(job.id, 'archived')} className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium text-slate-300 ring-1 ring-white/15 transition-colors hover:bg-white/[0.08] hover:text-white">
+                                        <ThumbsDown className="h-3.5 w-3.5" /> Pass
+                                    </button>
+                                </div>
+                            ) : step && (
                                 <button type="button" onClick={e => { e.stopPropagation(); navigate(`/jobs/${job.id}${step.tab ? `?tab=${step.tab}` : ''}`); }} className="max-w-full">
                                     <StepPill step={step} />
                                 </button>
