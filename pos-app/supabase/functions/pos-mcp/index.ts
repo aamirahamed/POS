@@ -3,7 +3,7 @@
 // Sign-in: Supabase Auth's OAuth 2.1 server. Claude discovers it from the 401 challenge, registers itself,
 // and Aamir approves it once on the app's consent page (/oauth/consent). Every request then carries his
 // token, and every query runs as him under row-level security; there is no service key in here.
-// Tools: ./tools.ts. Placement rules: agent-rules/task-placement.md (synced to _shared/taskRules.ts).
+// Tools: ./tools.ts (to-dos) and ./jobs.ts (Job Tracker). Placement rules: agent-rules/task-placement.md (synced to _shared/taskRules.ts).
 
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createMcpHandler, McpServer } from 'npm:@modelcontextprotocol/server@2.4.0';
@@ -13,6 +13,7 @@ import { z } from 'npm:zod@4';
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
 import { TASK_PLACEMENT_RULES } from '../_shared/taskRules.ts';
 import { addTask, listTasks, mapOutline, needsYou, project, search, updateTask } from './tools.ts';
+import { addContact, addJob, CONTACT_KINDS, getJob, JOB_STATUSES, listContacts, listJobs, updateJob } from './jobs.ts';
 
 const PROJECT_URL = 'https://iykdzhvlgraafoalzlbf.supabase.co';
 
@@ -26,6 +27,8 @@ const INSTRUCTIONS = `POS is Aamir's personal operating system. His to-dos are t
 He often uses this by voice on his phone or Apple Watch: keep replies short and spoken-friendly, and don't read out IDs.
 Today's list is the tasks he picked for today plus anything due today. Dates are Melbourne time.
 
+Job Tracker: his job search. Each job has a status: wishlist (saved, not applied yet), applied, interviewing, offer, rejected, no_reply (applied and went quiet), archived (he dropped it) or unavailable (the ad closed). New jobs always start in wishlist; only mark one applied when he says he applied. Jobs are never deleted: use rejected, archived or unavailable. "Create plan" (create_plan on add_job or update_job, same as the app's button) queues Claude Code on his Mac to evaluate the role, find people and write a CV and cover letter plan for him to approve in the app; it needs the ad text. People are recruiters, hiring managers, peers and mutual connections for a job or company; Claude never contacts anyone, he sends every message himself.
+
 ${TASK_PLACEMENT_RULES}`;
 
 const text = (t: string) => ({ content: [{ type: 'text' as const, text: t }] });
@@ -37,7 +40,7 @@ const run = async (fn: () => Promise<string>) => {
   }
 };
 
-const buildServer = (db: SupabaseClient) => {
+const buildServer = (db: SupabaseClient, userId: string) => {
   const server = new McpServer({ name: 'pos', version: '1.0.0' }, { instructions: INSTRUCTIONS });
   const read = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
   const write = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
@@ -117,6 +120,94 @@ const buildServer = (db: SupabaseClient) => {
     annotations: write,
   }, a => run(() => updateTask(db, a)));
 
+  // ── Job Tracker ──
+  server.registerTool('list_jobs', {
+    title: 'List jobs',
+    description: "Lists jobs in his Job Tracker with status, applied date, fit score (out of 5) and whether a CV and cover letter exist. Default: active jobs (wishlist, applied, interviewing, offer), most recently updated first.",
+    inputSchema: z.object({
+      status: z.enum(['active', 'all', ...JOB_STATUSES]).optional(),
+      query: z.string().optional().describe('Only jobs whose company or role contains this.'),
+      days: z.number().int().min(1).max(365).optional().describe('Only jobs added or updated in the last N days (see by).'),
+      by: z.enum(['added', 'updated']).optional().describe('Which date days and the sort use (default updated).'),
+      limit: z.number().int().min(1).max(100).optional(),
+    }),
+    annotations: read,
+  }, a => run(() => listJobs(db, a)));
+
+  server.registerTool('get_job', {
+    title: 'Job details',
+    description: 'One job in full: status, posting link, fit and evaluation report, CV and cover letter files, notes, the people linked to it and any Claude work in progress. include_ad adds the ad text.',
+    inputSchema: z.object({ job_id: z.string(), include_ad: z.boolean().optional() }),
+    annotations: read,
+  }, a => run(() => getJob(db, a)));
+
+  server.registerTool('add_job', {
+    title: 'Add job',
+    description: "Adds a job to his tracker in wishlist (never applied). Skips it if the same posting or the same role at the same company is already there. Pass ad (the pasted job ad) and create_plan: true to start the plan straight away, like the app's Add a job.",
+    inputSchema: z.object({
+      company: z.string().min(1),
+      role: z.string().min(1),
+      url: z.string().optional().describe('The posting link; tracking bits are stripped.'),
+      ad: z.string().optional().describe('The job ad text.'),
+      source: z.string().optional().describe('Where he found it, e.g. LinkedIn, Seek, Company site, Referral. Guessed from the link if left out.'),
+      fit_score: z.number().min(0).max(5).optional().describe('Only if he or an evaluation gives one, out of 5.'),
+      notes: z.string().optional(),
+      location: z.string().optional(),
+      work_mode: z.enum(['remote', 'hybrid', 'onsite']).optional(),
+      employment_type: z.enum(['full-time', 'part-time', 'contract', 'intern']).optional(),
+      salary_range: z.string().optional(),
+      starred: z.boolean().optional(),
+      create_plan: z.boolean().optional().describe('Queue Create plan (needs the ad text).'),
+    }),
+    annotations: write,
+  }, a => run(() => addJob(db, userId, a)));
+
+  server.registerTool('update_job', {
+    title: 'Update job',
+    description: "Changes a job: status, the date he applied (applied_on; moves a wishlist job to applied), a note (added with today's date, never replacing earlier notes), the ad text, the posting link, the star, or create_plan: true to queue Create plan. No deleting: use status rejected, archived or unavailable.",
+    inputSchema: z.object({
+      job_id: z.string(),
+      status: z.enum(JOB_STATUSES).optional(),
+      applied_on: z.string().optional().describe('YYYY-MM-DD. Setting status applied without it uses today.'),
+      notes: z.string().optional().describe('A note to add.'),
+      ad: z.string().optional().describe('The job ad text, if it was missing.'),
+      url: z.string().optional(),
+      starred: z.boolean().optional(),
+      create_plan: z.boolean().optional(),
+    }),
+    annotations: write,
+  }, a => run(() => updateJob(db, userId, a)));
+
+  server.registerTool('list_contacts', {
+    title: 'List people',
+    description: "People in his job search (recruiters, hiring managers, peers, mutual connections) with where things stand: suggested, confirmed, connect_sent, connected, messaged, replied, no_reply. Filter by job or company. Dismissed people are hidden unless asked for.",
+    inputSchema: z.object({
+      job_id: z.string().optional(),
+      company: z.string().optional(),
+      status: z.string().optional().describe('One status or a comma-separated list.'),
+      limit: z.number().int().min(1).max(100).optional(),
+    }),
+    annotations: read,
+  }, a => run(() => listContacts(db, a)));
+
+  server.registerTool('add_contact', {
+    title: 'Add person',
+    description: "Adds a person he wants to reach for a job (job_id) or a company already in the tracker. They're confirmed, like people he adds in the app, so Claude drafts their message on his Mac; draft_message: false saves them as a suggestion instead. Never guess an email address.",
+    inputSchema: z.object({
+      name: z.string().min(1),
+      kind: z.enum(CONTACT_KINDS),
+      job_id: z.string().optional(),
+      company: z.string().optional(),
+      title: z.string().optional(),
+      linkedin_url: z.string().optional(),
+      email: z.string().optional().describe('Only one he gives or that is published.'),
+      why: z.string().optional().describe('One line on why this person.'),
+      notes: z.string().optional(),
+      draft_message: z.boolean().optional(),
+    }),
+    annotations: write,
+  }, a => run(() => addContact(db, userId, a)));
+
   return server;
 };
 
@@ -126,4 +217,4 @@ Deno.serve(pipeline([
     authorizationServer: `${PROJECT_URL}/auth/v1`,
   }),
   withSupabase({ auth: 'user', ...supabaseEnv }),
-], (req, { supabase }) => createMcpHandler(() => buildServer(supabase)).fetch(req)));
+], (req, { supabase, userClaims }) => createMcpHandler(() => buildServer(supabase, userClaims?.id ?? '')).fetch(req)));
