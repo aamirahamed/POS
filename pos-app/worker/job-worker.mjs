@@ -110,7 +110,7 @@ const ALLOWED_TOOLS = [
     'Bash(python3:*)', 'Bash(./build.sh:*)', 'Bash(node:*)', 'Bash(pdfinfo:*)', 'Bash(pdffonts:*)', 'Bash(pdftotext:*)',
     'Bash(pdftoppm:*)', 'Bash(cp:*)', 'Bash(ls:*)', 'Bash(mkdir:*)', 'Bash(cd:*)', 'Bash(cat:*)', 'Bash(grep:*)',
     'Bash(wc:*)', 'Bash(head:*)', 'Bash(tail:*)', 'Bash(echo:*)',
-    'Bash(cv/render.sh:*)', 'Bash(./cv/render.sh:*)',
+    'Bash(cv/render.sh:*)', 'Bash(./cv/render.sh:*)', 'Bash(cv/collect.sh:*)', 'Bash(./cv/collect.sh:*)',
 ];
 
 const ADD_DIRS = [SCRATCH, join(HOME, 'career-ops-data'), join(HOME, 'POS'), join(HOME, '.claude', 'plugins', 'cache', 'career-ops')];
