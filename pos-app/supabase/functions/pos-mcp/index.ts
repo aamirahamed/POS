@@ -13,7 +13,7 @@ import { z } from 'npm:zod@4';
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
 import { TASK_PLACEMENT_RULES } from '../_shared/taskRules.ts';
 import { addTask, listTasks, mapOutline, needsYou, project, search, updateTask } from './tools.ts';
-import { addContact, addJob, CONTACT_KINDS, CONTACT_STATUSES, getJob, JOB_STATUSES, listContacts, listJobs, updateContact, updateJob } from './jobs.ts';
+import { addContact, addJob, approvePlan, CONTACT_KINDS, CONTACT_STATUSES, DOC_KINDS, getDocument, getJob, getSettings, JOB_STATUSES, listContacts, listJobs, updateContact, updateJob } from './jobs.ts';
 
 const PROJECT_URL = 'https://iykdzhvlgraafoalzlbf.supabase.co';
 
@@ -27,7 +27,7 @@ const INSTRUCTIONS = `POS is Aamir's personal operating system. His to-dos are t
 He often uses this by voice on his phone or Apple Watch: keep replies short and spoken-friendly, and don't read out IDs.
 Today's list is the tasks he picked for today plus anything due today. Dates are Melbourne time.
 
-Job Tracker: his job search. Each job has a status: to_review (found by Claude, waiting for him), wishlist (qualified, not applied yet), applied, interviewing, offer, rejected, no_reply (applied and went quiet), archived (he dropped or passed on it) or unavailable (the ad closed). Roles you add land in to_review for him to review. When he likes one, he qualifies it (status wishlist); when he doesn't, he passes (archived). Only qualified roles get a plan: "Create plan" (create_plan on update_job, same as the app's button) queues Claude Code on his Mac to evaluate the role, find people and write a CV and cover letter plan for him to approve in the app; it needs the ad text. Only mark a job applied when he says he applied. Jobs are never deleted.
+Job Tracker: his job search. Each job has a status: to_review (found by Claude, waiting for him), wishlist (qualified, not applied yet), applied, interviewing, offer, rejected, no_reply (applied and went quiet), archived (he dropped or passed on it) or unavailable (the ad closed). Roles you add land in to_review for him to review. When he likes one, he qualifies it (status wishlist); when he doesn't, he passes (archived). Only qualified roles get a plan: "Create plan" (create_plan on update_job, same as the app's button) queues Claude Code on his Mac to evaluate the role, find people and write a CV and cover letter plan; it needs the ad text. Each job has a plan status: none, queued, awaiting_approval, approved, building, ready or failed. A plan awaiting approval can be approved with approve_plan (same as his Approve button in the app), unless auto-approve is on (get_settings), in which case plans you queue build by themselves. When the plan status is ready, the CV, cover letter PDF and cover letter text are stored in POS: get_document gives each one's sha256 and a download link that expires in 15 minutes (and the letter's text). You may fill an application form with them, but never submit it: he reviews and presses Submit himself. Only mark a job applied when he says he applied. Jobs are never deleted.
 
 Networking: everyone in his job search (recruiters, hiring managers, referrers, peers, people he knows), with or without a job or company. People you find go in as suggested for him to confirm; people he asks you to add or message can be confirmed straight away (draft_message), which queues Claude on his Mac to draft their first message. Claude never contacts anyone: he sends every message himself, then you can record it (update_contact status messaged).
 
@@ -132,13 +132,14 @@ const buildServer = (db: SupabaseClient, userId: string) => {
       days: z.number().int().min(1).max(365).optional().describe('Only jobs added or updated in the last N days (see by).'),
       by: z.enum(['added', 'updated']).optional().describe('Which date days and the sort use (default updated).'),
       limit: z.number().int().min(1).max(100).optional(),
+      documents_ready: z.boolean().optional().describe('Only jobs whose plan status is ready (CV and cover letter stored in POS).'),
     }),
     annotations: read,
   }, a => run(() => listJobs(db, a)));
 
   server.registerTool('get_job', {
     title: 'Job details',
-    description: 'One job in full: status, posting link, fit and evaluation report, CV and cover letter files, notes, the people linked to it and any Claude work in progress. include_ad adds the ad text.',
+    description: 'One job in full: status, posting link, fit and evaluation report, plan status and summary (and the full plan when it awaits approval), stored documents with size and sha256, the auto-approve setting, notes, the people linked to it and any Claude work in progress. include_ad adds the ad text.',
     inputSchema: z.object({ job_id: z.string(), include_ad: z.boolean().optional() }),
     annotations: read,
   }, a => run(() => getJob(db, a)));
@@ -178,6 +179,27 @@ const buildServer = (db: SupabaseClient, userId: string) => {
     }),
     annotations: write,
   }, a => run(() => updateJob(db, userId, a)));
+
+  server.registerTool('approve_plan', {
+    title: 'Approve plan',
+    description: "Approves a job's CV and cover letter plan, exactly like his Approve button: marks it approved and queues the build on his Mac. Only works when the plan status is awaiting_approval; otherwise it says the current status and changes nothing (approving twice never builds twice). note is added to the job's notes.",
+    inputSchema: z.object({ job_id: z.string(), note: z.string().optional() }),
+    annotations: { ...write, idempotentHint: true },
+  }, a => run(() => approvePlan(db, a)));
+
+  server.registerTool('get_document', {
+    title: 'Get document',
+    description: "A built document stored in POS for a job: kind cv, cover_letter_pdf or cover_letter_text. Returns filename, size_bytes, sha256, content_type and a signed download link that expires in 15 minutes; for cover_letter_text also the text itself, to paste into a form. Check the download against sha256 before attaching it. Never submit an application.",
+    inputSchema: z.object({ job_id: z.string(), kind: z.enum(DOC_KINDS) }),
+    annotations: read,
+  }, a => run(() => getDocument(db, a)));
+
+  server.registerTool('get_settings', {
+    title: 'Job Tracker settings',
+    description: 'Whether plans Claude starts through MCP are auto-approved (then no approve_plan is needed). He changes it in the app.',
+    inputSchema: z.object({}),
+    annotations: read,
+  }, () => run(() => getSettings(db)));
 
   server.registerTool('list_contacts', {
     title: 'List people',

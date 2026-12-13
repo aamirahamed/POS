@@ -3,6 +3,7 @@ import os from 'os';
 import path from 'path';
 import { supabase, MCP_USER_ID } from './supabase.js';
 import { parseReport } from './reportParser.js';
+import { docKind, uploadDocs, type StoredDoc } from './docStorage.js';
 
 // career-ops → Job Tracker bridge. career-ops owns discovery and fit scoring;
 // POS owns status, priority and notes once a role exists, so updates never
@@ -237,24 +238,40 @@ export const listDocRequests = async (opts: { includeActive?: boolean } = {}) =>
 
 export const updateDocRequest = async (input: { id?: unknown; status?: unknown; message?: unknown; files?: unknown }) => {
     const id = str(input.id);
-    const status = str(input.status);
+    let status = str(input.status);
     if (!id) throw new Error('id is required');
     if (!status || !DOC_STATUSES.includes(status)) throw new Error(`status must be one of ${DOC_STATUSES.join(', ')}`);
 
-    let files: { label: string; path: string }[] | undefined;
+    let files: StoredDoc[] | undefined;
     if (input.files !== undefined) {
         if (!Array.isArray(input.files)) throw new Error('files must be an array of { label, path }');
         files = (input.files as Record<string, unknown>[]).map(f => {
             const label = str(f?.label);
             const filePath = str(f?.path);
             if (!label || !filePath) throw new Error('each file needs label and path');
-            return { label, path: filePath };
+            return { label, path: filePath, kind: docKind(label, filePath, str(f?.kind)) };
         });
     }
     if (status === 'ready' && !files?.length) throw new Error('a ready request needs its files');
 
+    let message = str(input.message) ?? null;
+    let uploadError: string | null = null;
+    // Ready means stored in POS too: upload every document first, and only then mark it ready.
+    if (status === 'ready' && files) {
+        const { data: prev, error: prevErr } = await supabase.from('jobs').select('docs_files').eq('id', id).eq('user_id', MCP_USER_ID).maybeSingle();
+        if (prevErr) throw prevErr;
+        if (!prev) throw new Error('job not found');
+        try {
+            files = await uploadDocs(id, files, (prev.docs_files as StoredDoc[] | null) ?? null);
+        } catch (e) {
+            uploadError = e instanceof Error ? e.message : String(e);
+            status = 'failed';
+            message = `The documents were built but couldn't be stored in POS: ${uploadError}. Files on the Mac: ${files.map(f => f.path).join(', ')}`;
+        }
+    }
+
     const now = new Date().toISOString();
-    const updates: Record<string, unknown> = { docs_status: status, docs_updated_at: now, docs_message: str(input.message) ?? null };
+    const updates: Record<string, unknown> = { docs_status: status, docs_updated_at: now, docs_message: message };
     if (files) updates.docs_files = files;
 
     const { data, error } = await supabase
@@ -273,11 +290,12 @@ export const updateDocRequest = async (input: { id?: unknown; status?: unknown; 
             job_id: id,
             user_id: MCP_USER_ID,
             type: 'note',
-            content: status === 'ready' ? 'CV and cover letter ready' : 'CV and cover letter build failed',
+            content: status === 'ready' ? 'CV and cover letter ready, stored in POS' : uploadError ? 'CV and cover letter built, but storing them in POS failed' : 'CV and cover letter build failed',
             activity_date: now,
         });
     }
-    return data;
+    if (uploadError) throw new Error(`Upload to POS failed, so the request is marked failed: ${uploadError}. Fix the cause and call update_doc_request with status ready again.`);
+    return { ...data, documents: (files ?? []).filter(f => f.storage_key).map(f => ({ kind: f.kind, filename: f.filename, size_bytes: f.size_bytes, sha256: f.sha256 })) };
 };
 
 // Saves the CV and cover letter plan for Aamir to approve in POS. Also opens a
@@ -300,11 +318,24 @@ export const saveDocsPlan = async (input: { id?: unknown; plan?: unknown; messag
             docs_updated_at: now,
             docs_requested_at: job.docs_requested_at ?? now,
             docs_review_first: true,
+            // A new or revised plan needs a new approval.
+            docs_approved_at: null,
+            docs_approved_by: null,
         })
         .eq('id', id)
         .eq('user_id', MCP_USER_ID)
         .select('id, company, role, docs_status')
         .single();
     if (error) throw error;
+
+    // Auto-approve: only for the Create plan run Claude queued through MCP while the setting was on.
+    const { data: run } = await supabase.from('job_queue').select('id')
+        .eq('job_id', id).eq('user_id', MCP_USER_ID).eq('kind', 'create_plan').eq('status', 'in_progress').eq('auto_approve', true)
+        .limit(1);
+    if (run?.length) {
+        const { data: res, error: apErr } = await supabase.rpc('approve_docs_plan', { p_job_id: id, p_by: 'claude-mcp-auto', p_note: null });
+        if (apErr) throw apErr;
+        return { ...data, docs_status: (res as { status?: string } | null)?.status ?? data.docs_status, auto_approved: true };
+    }
     return data;
 };

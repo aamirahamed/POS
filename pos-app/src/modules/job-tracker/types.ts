@@ -21,7 +21,19 @@ export interface JobEvaluation {
 
 // Application documents built by Claude Code (see mcp-server/src/jobsService.ts)
 export type DocsStatus = 'requested' | 'in_progress' | 'waiting_on_you' | 'approved' | 'ready' | 'failed';
-export interface DocsFile { label: string; path: string }
+export type DocKind = 'cv' | 'cover_letter_pdf' | 'cover_letter_text';
+/** A built file: its path on the Mac, plus where it's stored in POS (bucket job-docs) once uploaded. */
+export interface DocsFile {
+    label: string;
+    path: string;
+    kind?: DocKind;
+    filename?: string;
+    size_bytes?: number;
+    sha256?: string;
+    content_type?: string;
+    storage_key?: string;
+    uploaded_at?: string;
+}
 
 export type OfferStatus = 'pending' | 'accepted' | 'declined';
 
@@ -61,6 +73,8 @@ export interface Job {
     docs_message?: string | null;
     docs_files?: DocsFile[] | null;
     docs_plan?: string | null;
+    docs_approved_at?: string | null;
+    docs_approved_by?: 'aamir-app' | 'claude-mcp' | 'claude-mcp-auto' | null;
     // Outreach and outcomes (docs/specs/JOB_OUTREACH.md)
     company_id?: string | null;
     applied_at?: string | null;

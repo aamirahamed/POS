@@ -509,7 +509,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       },
       {
         name: "save_docs_plan",
-        description: "Saves the CV and cover letter plan (markdown) on a job for Aamir to approve in POS, and sets the document request to waiting_on_you (opening one if needed). When he approves, the job shows up in list_doc_requests with docs_status 'approved' and the build can start; if he asks for changes it comes back as 'requested' with his note in docs_note. No em dashes.",
+        description: "Saves the CV and cover letter plan (markdown) on a job for Aamir to approve in POS, and sets the document request to waiting_on_you (opening one if needed). When he approves, the job shows up in list_doc_requests with docs_status 'approved' and the build can start; if he asks for changes it comes back as 'requested' with his note in docs_note. Exception: when the plan comes from a Create plan run that Claude queued through the hosted connector with auto-approve on, it is approved straight away (returns auto_approved: true, docs_status approved) and the worker builds it next. No em dashes.",
         inputSchema: {
           type: "object",
           properties: {
@@ -673,7 +673,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       },
       {
         name: "update_doc_request",
-        description: "Reports progress on a document request so POS shows it on the job. Status: in_progress (building), waiting_on_you (plan or question waiting for Aamir in Claude Code), ready (files built; pass files) or failed. message is a one or two sentence note shown in POS. files is a list of { label, path } with absolute local paths.",
+        description: "Reports progress on a document request so POS shows it on the job. Status: in_progress (building), waiting_on_you (plan or question waiting for Aamir in Claude Code), ready (files built; pass files) or failed. message is a one or two sentence note shown in POS. files is a list of { label, path, kind? } with absolute local paths. With status ready, every document (kind cv, cover_letter_pdf, cover_letter_text; worked out from the label if left out; a CV is required) is uploaded to POS storage first. If an upload fails, the request is marked failed and this returns an error: fix the cause and report ready again.",
         inputSchema: {
           type: "object",
           properties: {
@@ -685,8 +685,9 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
               items: {
                 type: "object",
                 properties: {
-                  label: { type: "string", description: "e.g. CV, Brochure, Cover letter (text)" },
-                  path: { type: "string" }
+                  label: { type: "string", description: "e.g. Folder, CV, Brochure, Cover letter (text)" },
+                  path: { type: "string" },
+                  kind: { type: "string", description: "cv, cover_letter_pdf or cover_letter_text. Leave out for the folder." }
                 },
                 required: ["label", "path"]
               }

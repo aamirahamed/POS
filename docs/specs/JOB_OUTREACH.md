@@ -81,6 +81,16 @@ Goal: everything career-ops offers for a role from one click in POS, with no bac
   land there; Aamir qualifies them (to wishlist) or passes (archived) from the list row or the job page.
   Create plan needs a qualified role. Roles he adds himself (Add a job) go straight to wishlist.
 
+## A4. Plan approval from MCP and documents stored in POS (built 2026-12-12)
+
+Goal: Claude (Claude Duet, hosted connector) can take a qualified role from plan to a ready application without the Mac's chat or a manual approval. Nothing submits an application; Aamir presses Submit.
+
+- **Plan status** (hosted `get_job`, `list_jobs`): `none`, `queued`, `awaiting_approval`, `approved`, `building`, `ready`, `failed`, derived from `docs_status` plus `docs_approved_at` (in_progress with an approval = building) and the latest `create_plan` queue item. `get_job` also gives the plan summary (its `## Angle` section), the error when failed, the auto-approve setting and the stored documents.
+- **Approval:** one database function, `approve_docs_plan(job, by, note)`, used by the app's Approve button (`aamir-app`), the hosted `approve_plan` tool (`claude-mcp`) and auto-approve (`claude-mcp-auto`). It only moves a plan in `waiting_on_you` with a saved plan, so approving twice never builds twice; it stamps `docs_approved_at` / `docs_approved_by` and writes a job activity. A new or revised plan clears the approval.
+- **Auto-approve:** `job_settings.auto_approve_claude_plans` (default off), a switch in the Job Tracker header. The hosted `update_job(create_plan)` stamps the queue item with `requested_by = claude-mcp` and `auto_approve` from the setting; the Mac connector's `save_docs_plan` approves straight away for that run. Plans started in the app always wait. Hosted `get_settings` reads it; there is no MCP setter.
+- **Storage:** private bucket `job-docs` (PDF and plain text, 10 MB), files at `<user>/<job>/<kind>.<ext>`. The Mac connector's `update_doc_request(ready)` uploads the CV (`cv`), brochure (`cover_letter_pdf`) and letter text (`cover_letter_text`) with retries before marking ready, storing kind, filename, size, sha256, content type, storage key and upload time in `docs_files` beside the local path. A failed upload marks the request failed. Rebuilds overwrite the same keys.
+- **Reading:** hosted `get_document(job, kind)` returns the details and a signed link that expires in 15 minutes (plus the text for `cover_letter_text`); `list_jobs(documents_ready)` lists ready roles. Users can only read their own folder (storage policy); only the Mac's service role writes. The app's ready card has a download button per stored file.
+
 ## B. Follow-ups (second)
 
 - **Due dates computed in the database:** applied +7 → follow_up_1, +14 → follow_up_2, +21 → ask for No reply. For contacts: message sent +7 with no reply → one nudge, then close as no_reply at +14.

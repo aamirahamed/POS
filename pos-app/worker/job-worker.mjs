@@ -219,6 +219,8 @@ const notifyQueueItem = async (item, result) => {
         const score = job?.fit_score != null ? ` Fit ${Number(job.fit_score).toFixed(1)}/5.` : '';
         if (job?.docs_status === 'waiting_on_you' && job.docs_plan) {
             await notify({ title: 'CV plan ready to approve', subject: `${subject}.${score}`, jobId: item.job_id, tab: 'application', urgent: true, tag: 'memo' });
+        } else if (job?.docs_status === 'approved') {
+            await notify({ title: 'CV plan auto-approved', subject: `${subject}.${score} Building the CV and cover letter now.`, jobId: item.job_id, tab: 'application', tag: 'memo' });
         } else {
             await notify({ title: 'Evaluation done', subject: `${subject}.${score} ${/FAIL|SKIP/i.test(job?.fit_verdict ?? '') ? 'Claude suggests skipping it.' : 'Open it to see the result.'}`, jobId: item.job_id, tag: 'bar_chart' });
         }
@@ -268,7 +270,7 @@ const runDocsJob = async job => {
         if (data.docs_status === 'waiting_on_you') {
             await notify({ title: data.docs_plan ? 'CV plan ready to approve' : 'Claude needs you', subject, jobId: job.id, tab: 'application', urgent: true, tag: 'memo' });
         } else if (data.docs_status === 'ready') {
-            await notify({ title: 'CV and cover letter built', subject: `${subject}. Check them, then apply.`, jobId: job.id, tab: 'application', tag: 'white_check_mark' });
+            await notify({ title: 'CV and cover letter built', subject: `${subject}. Saved in POS too. Check them, then apply.`, jobId: job.id, tab: 'application', tag: 'white_check_mark' });
         } else if (data.docs_status === 'failed') {
             await notify({ title: 'CV build stopped', subject, detail: data.docs_message, jobId: job.id, tab: 'application', urgent: true, tag: 'warning' });
         }
@@ -324,6 +326,8 @@ const recoverOrphans = async () => {
             docs_status: status,
             docs_message: job.docs_plan ? 'The worker was interrupted. Approve the plan again to build it, or ask for changes.' : null,
             docs_updated_at: new Date().toISOString(),
+            docs_approved_at: null,
+            docs_approved_by: null,
         }).eq('id', job.id).eq('docs_status', 'in_progress');
         log(`recovered docs ${job.id} -> ${status}`);
     }

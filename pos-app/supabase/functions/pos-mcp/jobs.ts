@@ -76,16 +76,77 @@ const normaliseLinkedIn = (url?: string | null) => {
 
 // ── Describing ───────────────────────────────────────────────────────────────
 
-interface DocFile { label?: string; path?: string }
+interface DocFile {
+  label?: string; path?: string; kind?: DocKind; filename?: string; size_bytes?: number; sha256?: string;
+  content_type?: string; storage_key?: string; uploaded_at?: string;
+}
+export const DOC_KINDS = ['cv', 'cover_letter_pdf', 'cover_letter_text'] as const;
+export type DocKind = typeof DOC_KINDS[number];
+const DOC_BUCKET = 'job-docs';
+const KIND_LABEL: Record<DocKind, string> = { cv: 'CV', cover_letter_pdf: 'Cover letter (PDF)', cover_letter_text: 'Cover letter (text)' };
 interface JobRow {
   id: string; company: string; role: string; status: JobStatus; url: string | null; source: string | null;
   location: string | null; work_mode: string | null; employment_type: string | null; salary_range: string | null;
   fit_score: number | null; fit_verdict: string | null; archetype: string | null; fit_notes: string | null;
   report_path: string | null; report_md: string | null; docs_status: string | null; docs_message: string | null;
   docs_files: DocFile[] | null; docs_plan: string | null; applied_at: string | null; priority: boolean | null;
+  docs_approved_at: string | null; docs_approved_by: string | null;
   notes: string | null; description: string | null; company_id: string | null; created_at: string; updated_at: string;
 }
-const LIST_COLUMNS = 'id, company, role, status, fit_score, applied_at, docs_status, docs_files, priority, created_at, updated_at';
+const LIST_COLUMNS = 'id, company, role, status, fit_score, applied_at, docs_status, docs_files, docs_plan, docs_approved_at, priority, created_at, updated_at';
+
+// ── The CV and cover letter plan ─────────────────────────────────────────────
+// docs_status is the app's own state; the plan status is the same thing in the spec's words.
+//   none → queued (Create plan running, or a plan requested) → awaiting_approval → approved → building → ready | failed
+
+export const PLAN_STATUSES = ['none', 'queued', 'awaiting_approval', 'approved', 'building', 'ready', 'failed'] as const;
+export type PlanStatus = typeof PLAN_STATUSES[number];
+type PlanRun = 'open' | 'failed' | null;
+
+const planStatus = (j: Pick<JobRow, 'docs_status' | 'docs_plan' | 'docs_approved_at'>, run: PlanRun = null): PlanStatus => {
+  switch (j.docs_status) {
+    case 'requested': return 'queued';
+    case 'in_progress': return j.docs_approved_at ? 'building' : 'queued';
+    case 'waiting_on_you': return j.docs_plan ? 'awaiting_approval' : 'queued';
+    case 'approved': return 'approved';
+    case 'ready': return 'ready';
+    case 'failed': return 'failed';
+    default: return run === 'open' ? 'queued' : run === 'failed' ? 'failed' : 'none';
+  }
+};
+
+/** The latest Create plan run per job: still going, or failed (only matters before a plan exists). */
+const planRuns = async (db: Db, jobIds: string[]) => {
+  const runs = new Map<string, { run: PlanRun; message: string | null }>();
+  if (!jobIds.length) return runs;
+  const { data } = await db.from('job_queue').select('job_id, status, message, requested_at')
+    .in('job_id', jobIds).eq('kind', 'create_plan').order('requested_at', { ascending: false });
+  for (const r of (data ?? []) as { job_id: string; status: string; message: string | null }[]) {
+    if (runs.has(r.job_id)) continue;
+    runs.set(r.job_id, {
+      run: ['requested', 'in_progress', 'waiting_on_you'].includes(r.status) ? 'open' : r.status === 'failed' ? 'failed' : null,
+      message: r.message,
+    });
+  }
+  return runs;
+};
+
+/** What the CV and cover letter will lead with: the plan's Angle section, else its opening. */
+const planSummary = (plan: string) => {
+  const angle = plan.match(/^#{1,3}\s*Angle\s*\n([\s\S]*?)(?=\n#{1,3}\s|$)/im)?.[1]?.trim();
+  const text = (angle || plan.replace(/^#.*$/gm, '').trim()).replace(/\n{2,}/g, '\n');
+  return text.length > 600 ? `${text.slice(0, 600)}…` : text;
+};
+
+const storedDocs = (j: Pick<JobRow, 'docs_files'>) => (j.docs_files ?? []).filter(f => f.kind && f.storage_key);
+
+const autoApproveOn = async (db: Db) => {
+  const { data } = await db.from('job_settings').select('auto_approve_claude_plans').maybeSingle();
+  return Boolean(data?.auto_approve_claude_plans);
+};
+
+const APPROVER: Record<string, string> = { 'aamir-app': 'Aamir in the app', 'claude-mcp': 'Claude (MCP)', 'claude-mcp-auto': 'auto-approve (plan started by Claude)' };
+const timeMelbourne = (d: Date) => new Intl.DateTimeFormat('en-AU', { hour: 'numeric', minute: '2-digit', timeZone: 'Australia/Melbourne' }).format(d);
 
 /** What exists for the CV and cover letter (the brochure is the cover letter). */
 const docsState = (j: Pick<JobRow, 'docs_status' | 'docs_files'>) => {
@@ -103,11 +164,12 @@ const docsState = (j: Pick<JobRow, 'docs_status' | 'docs_files'>) => {
   }
 };
 
-const describeJob = (j: JobRow) => {
+const describeJob = (j: JobRow, run: PlanRun = null) => {
   const bits = [STATUS_LABEL[j.status] ?? j.status];
   if (j.applied_at) bits.push(`applied ${shortDate(j.applied_at)}`);
   if (j.fit_score !== null && j.fit_score !== undefined) bits.push(`fit ${Number(j.fit_score).toFixed(1)}/5`);
   bits.push(docsState(j));
+  bits.push(`plan ${planStatus(j, run)}`);
   if (j.priority) bits.push('starred');
   return `- ${j.role} at ${j.company}: ${bits.join(', ')} [job ${j.id}]`;
 };
@@ -115,7 +177,7 @@ const describeJob = (j: JobRow) => {
 // ── Jobs ─────────────────────────────────────────────────────────────────────
 
 export interface ListJobsArgs {
-  status?: JobStatus | 'active' | 'all'; query?: string; days?: number; by?: 'added' | 'updated'; limit?: number;
+  status?: JobStatus | 'active' | 'all'; query?: string; days?: number; by?: 'added' | 'updated'; limit?: number; documents_ready?: boolean;
 }
 
 export const listJobs = async (db: Db, a: ListJobsArgs) => {
@@ -129,16 +191,19 @@ export const listJobs = async (db: Db, a: ListJobsArgs) => {
   const column = a.by === 'added' ? 'created_at' : 'updated_at';
   if (a.days) q = q.gte(column, new Date(Date.now() - a.days * 86_400_000).toISOString());
   if (a.query) q = q.or(`company.ilike.${like(a.query)},role.ilike.${like(a.query)}`);
+  if (a.documents_ready) q = q.eq('docs_status', 'ready');
   const { data, error } = await q.order(column, { ascending: false }).limit(a.limit ?? 25);
   if (error) fail(`Couldn't list jobs: ${error.message}`);
   const jobs = (data ?? []) as JobRow[];
+  const runs = await planRuns(db, jobs.filter(j => !j.docs_status).map(j => j.id));
   const scope = [
     status === 'active' ? 'active' : status === 'all' ? '' : STATUS_LABEL[status as JobStatus],
+    a.documents_ready ? 'with documents ready' : '',
     a.query ? `matching "${a.query}"` : '',
     a.days ? `${a.by === 'added' ? 'added' : 'updated'} in the last ${plural(a.days, 'day')}` : '',
   ].filter(Boolean).join(' ');
   if (!jobs.length) return `No ${scope ? `${scope} ` : ''}jobs.`.replace('No  ', 'No ');
-  return [`${plural(jobs.length, 'job')}${scope ? ` (${scope})` : ''}:`, ...jobs.map(describeJob)].join('\n');
+  return [`${plural(jobs.length, 'job')}${scope ? ` (${scope})` : ''}:`, ...jobs.map(j => describeJob(j, runs.get(j.id)?.run ?? null))].join('\n');
 };
 
 export const getJob = async (db: Db, a: { job_id: string; include_ad?: boolean }) => {
@@ -146,10 +211,14 @@ export const getJob = async (db: Db, a: { job_id: string; include_ad?: boolean }
   if (error) fail(error.message);
   if (!data) fail(`No job with ID ${a.job_id}`);
   const j = data as JobRow;
-  const [contacts, queue] = await Promise.all([
+  const [contacts, queue, runs, autoApprove] = await Promise.all([
     db.from('job_contacts').select('id, name, title, kind, status, contact_messages(status)').eq('job_id', j.id).neq('status', 'dismissed').order('created_at'),
     db.from('job_queue').select('kind, status, message').eq('job_id', j.id).in('status', ['requested', 'in_progress', 'waiting_on_you', 'failed']).order('requested_at', { ascending: false }).limit(5),
+    planRuns(db, [j.id]),
+    autoApproveOn(db),
   ]);
+  const run = runs.get(j.id);
+  const plan = planStatus(j, run?.run ?? null);
 
   const where = [j.location, j.work_mode && j.work_mode !== 'unknown' ? j.work_mode : null, j.employment_type && j.employment_type !== 'unknown' ? j.employment_type : null, j.salary_range].filter(Boolean).join(', ');
   const lines = [
@@ -163,9 +232,16 @@ export const getJob = async (db: Db, a: { job_id: string; include_ad?: boolean }
   }
   if (j.fit_notes) lines.push(`Fit notes: ${j.fit_notes}`);
   lines.push(`Evaluation report: ${j.report_path ?? (j.report_md ? 'saved in POS' : 'none yet')}`);
-  lines.push(`Documents: ${docsState(j)}${j.docs_message ? `. ${j.docs_message}` : ''}`);
-  for (const f of j.docs_files ?? []) if (f.label) lines.push(`  ${f.label}: ${f.path ?? ''}`);
-  if (j.docs_status === 'waiting_on_you' && j.docs_plan) lines.push(`CV plan (approve it in the POS app):\n${j.docs_plan.slice(0, 2500)}${j.docs_plan.length > 2500 ? '…' : ''}`);
+  lines.push(`Plan status: ${plan}${j.docs_approved_at && ['approved', 'building', 'ready'].includes(plan) ? ` (approved by ${APPROVER[j.docs_approved_by ?? ''] ?? j.docs_approved_by} on ${shortDate(j.docs_approved_at)})` : ''}. Auto-approve plans started by Claude: ${autoApprove ? 'on' : 'off'}.`);
+  if (j.docs_plan) lines.push(`Plan summary: ${planSummary(j.docs_plan)}`);
+  if (plan === 'failed') lines.push(`Plan error: ${(j.docs_status === 'failed' ? j.docs_message : run?.message) ?? 'no reason given'}`);
+  else if (j.docs_message) lines.push(`Plan note: ${j.docs_message}`);
+  const stored = storedDocs(j);
+  if (stored.length) {
+    lines.push('Documents (stored in POS; fetch with get_document):');
+    for (const f of stored) lines.push(`- ${f.kind}: ${f.filename}, ${f.size_bytes} bytes, sha256 ${f.sha256}`);
+  } else lines.push(`Documents: ${(j.docs_files ?? []).length ? 'built on his Mac before storage existed; rebuild to store them in POS' : 'none stored yet'}.`);
+  if (plan === 'awaiting_approval' && j.docs_plan) lines.push(`Full plan (approve with approve_plan, or he approves it in the app):\n${j.docs_plan.slice(0, 2500)}${j.docs_plan.length > 2500 ? '…' : ''}`);
   if (j.notes) lines.push(`Notes: ${j.notes}`);
 
   const people = (contacts.data ?? []) as { id: string; name: string; title: string | null; kind: string; status: string; contact_messages: { status: string }[] }[];
@@ -190,9 +266,12 @@ const queuePlan = async (db: Db, userId: string, job: { id: string; status: stri
   if ((job.description ?? '').trim().length < MIN_AD) fail(`Create plan needs the ad text (at least ${MIN_AD} characters). Add it with update_job (ad), then try again.`);
   const { data: open } = await db.from('job_queue').select('id').eq('job_id', job.id).in('kind', ['create_plan', 'evaluate']).in('status', ['requested', 'in_progress']).limit(1);
   if (open?.length) return 'A plan is already queued for this job.';
-  const { error } = await db.from('job_queue').insert({ user_id: userId, kind: 'create_plan', job_id: job.id, company_id: job.company_id });
+  const auto = await autoApproveOn(db);
+  const { error } = await db.from('job_queue').insert({ user_id: userId, kind: 'create_plan', job_id: job.id, company_id: job.company_id, requested_by: 'claude-mcp', auto_approve: auto });
   if (error) fail(`Couldn't queue the plan: ${error.message}`);
-  return 'Plan queued: Claude evaluates it, finds people and writes the CV plan while his Mac is on, then notifies him.';
+  return auto
+    ? 'Plan queued with auto-approve on: Claude Code on his Mac evaluates the role, finds people, writes the CV plan and builds the documents without waiting for approval. Check get_job for plan status ready.'
+    : 'Plan queued: Claude Code on his Mac evaluates the role, finds people and writes the CV plan. When get_job shows plan status awaiting_approval, approve it with approve_plan (or he approves it in the app).';
 };
 
 export interface AddJobArgs {
@@ -451,4 +530,63 @@ export const updateContact = async (db: Db, a: UpdateContactArgs) => {
   if (error) fail(error.code === '23505' ? 'Someone else already has that LinkedIn profile.' : error.message);
   const { data: row } = await db.from('job_contacts').select(CONTACT_SELECT).eq('id', a.contact_id).single();
   return `Updated: ${describeContact(row as unknown as ContactRow, melbourneDate(new Date())).slice(2)}`;
+};
+
+// ── Plan approval and stored documents ───────────────────────────────────────
+
+/** The app's Approve button, from MCP: only a plan awaiting approval moves; approving twice changes nothing. */
+export const approvePlan = async (db: Db, a: { job_id: string; note?: string }) => {
+  const { data: job, error: readErr } = await db.from('jobs').select('id, company, role').eq('id', a.job_id).maybeSingle();
+  if (readErr) fail(readErr.message);
+  if (!job) fail(`No job with ID ${a.job_id}`);
+  const { data, error } = await db.rpc('approve_docs_plan', { p_job_id: a.job_id, p_by: 'claude-mcp', p_note: a.note?.trim() || null });
+  if (error) fail(`Couldn't approve the plan: ${error.message}`);
+  const res = data as { changed: boolean; status: string | null; approved_by: string | null };
+  const label = `${job!.role} at ${job!.company}`;
+  if (res.changed) {
+    return `Approved the CV and cover letter plan for ${label}${a.note?.trim() ? ', note added' : ''}. Plan status: approved. Claude Code on his Mac starts the build within a minute while the Mac is on (status building), and it reaches ready once the CV and cover letter are stored in POS.`;
+  }
+  const { data: now } = await db.from('jobs').select('docs_status, docs_plan, docs_approved_at, docs_approved_by').eq('id', a.job_id).single();
+  const runs = await planRuns(db, [a.job_id]);
+  const status = planStatus(now as JobRow, runs.get(a.job_id)?.run ?? null);
+  const by = (now as JobRow).docs_approved_by;
+  return `Nothing changed: the plan for ${label} is ${status}${by && ['approved', 'building', 'ready'].includes(status) ? `, already approved by ${APPROVER[by] ?? by}` : ''}. approve_plan only works when the plan status is awaiting_approval.`;
+};
+
+/** A built document stored in POS: details plus a download link that expires in 15 minutes (and the text itself for the plain-text letter). */
+export const getDocument = async (db: Db, a: { job_id: string; kind: DocKind }) => {
+  if (!DOC_KINDS.includes(a.kind)) fail(`kind must be one of ${DOC_KINDS.join(', ')}`);
+  const { data, error } = await db.from('jobs').select('id, company, role, docs_status, docs_plan, docs_approved_at, docs_files').eq('id', a.job_id).maybeSingle();
+  if (error) fail(error.message);
+  if (!data) fail(`No job with ID ${a.job_id}`);
+  const j = data as JobRow;
+  const file = storedDocs(j).find(f => f.kind === a.kind);
+  if (!file) {
+    const runs = await planRuns(db, [j.id]);
+    return `No stored ${KIND_LABEL[a.kind]} for ${j.role} at ${j.company}. Plan status: ${planStatus(j, runs.get(j.id)?.run ?? null)}.`;
+  }
+  const expires = new Date(Date.now() + 15 * 60_000);
+  const { data: signed, error: signErr } = await db.storage.from(DOC_BUCKET).createSignedUrl(file.storage_key!, 15 * 60, { download: file.filename });
+  if (signErr || !signed?.signedUrl) fail(`Couldn't make a download link: ${signErr?.message ?? 'no link returned'}`);
+  const lines = [
+    `${KIND_LABEL[a.kind]} for ${j.role} at ${j.company}${j.docs_status !== 'ready' ? ` (plan status ${planStatus(j)}: this is the last stored version)` : ''}`,
+    `filename: ${file.filename}`,
+    `size_bytes: ${file.size_bytes}`,
+    `sha256: ${file.sha256}`,
+    `content_type: ${file.content_type}`,
+    `uploaded_at: ${file.uploaded_at}`,
+    `download_url (expires ${timeMelbourne(expires)} Melbourne time, 15 minutes): ${signed!.signedUrl}`,
+    'Check the downloaded file against sha256 before attaching it. Never submit the application: he reviews and presses Submit himself.',
+  ];
+  if (a.kind === 'cover_letter_text') {
+    const { data: blob, error: dlErr } = await db.storage.from(DOC_BUCKET).download(file.storage_key!);
+    if (dlErr || !blob) fail(`Couldn't read the cover letter text: ${dlErr?.message ?? 'empty'}`);
+    lines.push(`text:\n${await blob!.text()}`);
+  }
+  return lines.join('\n');
+};
+
+export const getSettings = async (db: Db) => {
+  const auto = await autoApproveOn(db);
+  return `Auto-approve plans started by Claude: ${auto ? 'on. A plan you queue with update_job(create_plan) builds without approval; plans he starts in the app still wait for him.' : 'off. After Create plan, approve the plan with approve_plan when get_job shows plan status awaiting_approval.'} He changes this in the POS app (Job Tracker).`;
 };

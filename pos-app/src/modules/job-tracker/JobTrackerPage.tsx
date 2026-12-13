@@ -13,6 +13,7 @@ import { TargetsView } from './components/TargetsView';
 import { NetworkingView } from './components/NetworkingView';
 import { AddJobDialog } from './components/AddJobDialog';
 import { NeedsYouButton, TrackerInsights } from './components/TrackerInsights';
+import { TrackerSettings } from './components/TrackerSettings';
 import { isQueued } from './components/DocsBadge';
 import { sentThisWeek } from './outreach';
 import { JOB_SORT_OPTIONS, JobSort, sortJobs } from './sortJobs';
@@ -131,6 +132,7 @@ export const JobTrackerPage = () => {
                             ))}
                         </nav>
                         <NeedsYouButton jobs={jobs} now={now} />
+                        <TrackerSettings />
                         {view === 'network' ? (
                             <Button onClick={() => setIsPersonOpen(true)} className={PRIMARY}>
                                 <UserPlus className="h-4 w-4" /> Add a person
