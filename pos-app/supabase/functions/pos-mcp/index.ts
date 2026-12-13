@@ -189,8 +189,12 @@ const buildServer = (db: SupabaseClient, userId: string) => {
 
   server.registerTool('get_document', {
     title: 'Get document',
-    description: "A built document stored in POS for a job: kind cv, cover_letter_pdf or cover_letter_text. Returns filename, size_bytes, sha256, content_type and a signed download link that expires in 15 minutes; for cover_letter_text also the text itself, to paste into a form. Check the download against sha256 before attaching it. Never submit an application.",
-    inputSchema: z.object({ job_id: z.string(), kind: z.enum(DOC_KINDS) }),
+    description: "A built document stored in POS for a job: kind cv, cover_letter_pdf or cover_letter_text. Returns filename, size_bytes, sha256, content_type and a signed download link that expires in 15 minutes; for cover_letter_text also the text itself, to paste into a form. Check the download against sha256 before attaching it. Pass include_content true when you can't download from download_url; the file then comes back as content_base64 (the last line of the answer; files up to 5 MB, verified against sha256 on the server). Decode it, check it against sha256, and attach that file. Never submit an application.",
+    inputSchema: z.object({
+      job_id: z.string(),
+      kind: z.enum(DOC_KINDS),
+      include_content: z.boolean().optional().describe('Return the whole file as content_base64 (up to 5 MB). Default false.'),
+    }),
     annotations: read,
   }, a => run(() => getDocument(db, a)));
 

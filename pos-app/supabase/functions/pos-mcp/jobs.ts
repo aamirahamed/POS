@@ -553,8 +553,22 @@ export const approvePlan = async (db: Db, a: { job_id: string; note?: string }) 
   return `Nothing changed: the plan for ${label} is ${status}${by && ['approved', 'building', 'ready'].includes(status) ? `, already approved by ${APPROVER[by] ?? by}` : ''}. approve_plan only works when the plan status is awaiting_approval.`;
 };
 
+// include_content returns the file inside the answer, for clients whose network can't reach the storage host.
+export const MAX_CONTENT_BYTES = 5 * 1024 * 1024;
+
+const sha256Hex = async (bytes: Uint8Array<ArrayBuffer>) =>
+  Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))).map(b => b.toString(16).padStart(2, '0')).join('');
+
+const toBase64 = (bytes: Uint8Array) => {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+};
+
+const mb = (n: number) => `${(n / 1048576).toFixed(1)} MB`;
+
 /** A built document stored in POS: details plus a download link that expires in 15 minutes (and the text itself for the plain-text letter). */
-export const getDocument = async (db: Db, a: { job_id: string; kind: DocKind }) => {
+export const getDocument = async (db: Db, a: { job_id: string; kind: DocKind; include_content?: boolean }) => {
   if (!DOC_KINDS.includes(a.kind)) fail(`kind must be one of ${DOC_KINDS.join(', ')}`);
   const { data, error } = await db.from('jobs').select('id, company, role, docs_status, docs_plan, docs_approved_at, docs_files').eq('id', a.job_id).maybeSingle();
   if (error) fail(error.message);
@@ -578,10 +592,25 @@ export const getDocument = async (db: Db, a: { job_id: string; kind: DocKind }) 
     `download_url (expires ${timeMelbourne(expires)} Melbourne time, 15 minutes): ${signed!.signedUrl}`,
     'Check the downloaded file against sha256 before attaching it. Never submit the application: he reviews and presses Submit himself.',
   ];
-  if (a.kind === 'cover_letter_text') {
+  if (a.include_content && (file.size_bytes ?? 0) > MAX_CONTENT_BYTES) {
+    fail(`include_content is limited to ${mb(MAX_CONTENT_BYTES)} and ${file.filename} is ${mb(file.size_bytes!)} (${file.size_bytes} bytes). Use download_url, or ask him to rebuild it smaller.`);
+  }
+  if (a.kind === 'cover_letter_text' || a.include_content) {
+    // Read as the signed-in user: the storage policy only allows his own folder.
     const { data: blob, error: dlErr } = await db.storage.from(DOC_BUCKET).download(file.storage_key!);
-    if (dlErr || !blob) fail(`Couldn't read the cover letter text: ${dlErr?.message ?? 'empty'}`);
-    lines.push(`text:\n${await blob!.text()}`);
+    if (dlErr || !blob) fail(`Couldn't read ${file.filename}: ${dlErr?.message ?? 'empty'}`);
+    const bytes = new Uint8Array(await blob!.arrayBuffer());
+    if (a.include_content) {
+      if (bytes.length > MAX_CONTENT_BYTES) fail(`include_content is limited to ${mb(MAX_CONTENT_BYTES)} and the stored ${file.filename} is ${mb(bytes.length)}. Use download_url.`);
+      const actual = await sha256Hex(bytes);
+      if (actual !== file.sha256) fail(`The stored ${file.filename} doesn't match its recorded sha256 (stored ${file.sha256}, read ${actual}), so no content was returned. Ask him to rebuild the documents.`);
+    }
+    if (a.kind === 'cover_letter_text') lines.push(`text:\n${new TextDecoder().decode(bytes)}`);
+    if (a.include_content) {
+      lines.push('sha256_verified: true (checked on the server against the bytes below)');
+      lines.push(`content_base64 (the whole file, ${bytes.length} bytes; it is the last line of this answer, on its own):`);
+      lines.push(toBase64(bytes));
+    }
   }
   return lines.join('\n');
 };
